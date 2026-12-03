@@ -1,6 +1,6 @@
-# pi-goal-list-loop-audit — third-party referral
+# pi-goal-list-loop-audit
 
-> This is **not my extension** and no upstream code is vendored here.
+Optional upstream package for goal queues, loops, and completion audits.
 
 - Repository: <https://github.com/DraconDev/pi-goal-list-loop-audit>
 - npm package: `pi-goal-list-loop-audit`

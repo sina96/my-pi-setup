@@ -1,16 +1,17 @@
 # simply-plan-mode
 
-A small plan/execute workflow for Pi, inspired by
+Use `/plan` to inspect the project before allowing edits. Inspired by
 [`adrianapan/pikit/agent/extensions/plan-mode`](https://github.com/adrianapan/pikit/tree/7b6040512b8d005fe5035a60c321b2a0d71b1679/agent/extensions/plan-mode).
 
-This version deliberately omits plan-file libraries, configuration layers, custom
-menus, and multi-plan management. It keeps the core safety workflow:
+The workflow tracks one plan at a time:
 
 1. Enter read-only PLAN mode.
 2. Let the agent inspect the project and produce a self-contained `## Plan`.
 3. Review or refine the captured plan.
 4. Explicitly enter EXECUTE mode.
 5. The agent implements the plan, validates it, and calls `plan_complete`.
+
+For larger changes, ask for a [`draft-spec`](../../skills/draft-spec/SKILL.md) before approving the plan. PLAN can draft in chat; leave read-only mode to save the spec. Ask Pi to grill you or run `/skill:grill-me` before settling on a design. The [global skills list](../../README.md#what-i-recommend-installing-globally) links the optional grilling skills.
 
 ## Commands
 

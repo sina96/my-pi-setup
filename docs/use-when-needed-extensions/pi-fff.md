@@ -1,12 +1,6 @@
 # pi-fff
 
-This directory intentionally does not vendor third-party source. Use the published
-Pi package [`@ff-labs/pi-fff`](https://pi.dev/packages/@ff-labs/pi-fff), currently
-maintained at [dmtrKovalenko/fff](https://github.com/dmtrKovalenko/fff).
-
-FFF provides pre-indexed, Rust-native fuzzy file and content search, frecency and
-history ranking, Git-aware boosts, cursor pagination, multi-pattern grep, and
-optional `@` autocomplete integration.
+[`@ff-labs/pi-fff`](https://pi.dev/packages/@ff-labs/pi-fff) is a published Pi package from [dmtrKovalenko/fff](https://github.com/dmtrKovalenko/fff). It indexes files and content in Rust, ranks results by recency and frequency, and supports Git-aware ranking, cursor pagination, multi-pattern grep, and optional `@` completion.
 
 ## Try without installing
 

@@ -2,7 +2,6 @@ import { constants, accessSync } from "node:fs";
 import { mkdtemp, writeFile } from "node:fs/promises";
 import {
   basename,
-  delimiter,
   dirname,
   join,
   relative,
@@ -16,6 +15,8 @@ import type {
 } from "@earendil-works/pi-coding-agent";
 import type { FileMatch } from "./search.ts";
 
+import { commandPath, openFilePane, shellQuote, terminalContext } from "../../_shared/terminal.ts";
+
 export type FileAction = "copy" | "reveal" | "zed" | "bat" | "nvim" | "diff";
 
 function executable(path: string): boolean {
@@ -25,12 +26,6 @@ function executable(path: string): boolean {
   } catch {
     return false;
   }
-}
-
-function commandPath(name: string): string | undefined {
-  return process.env.PATH?.split(delimiter)
-    .map((directory) => join(directory, name))
-    .find(executable);
 }
 
 export type EditorCommand = {
@@ -95,16 +90,15 @@ export function resolveEditorCommand(
 }
 
 export function discoverFileActionCapabilities(): FileActionCapabilities {
-  const inHerdr =
-    process.env.HERDR_ENV === "1" && Boolean(process.env.HERDR_PANE_ID);
-  const terminalEditor = !inHerdr
+  const hasPane = Boolean(terminalContext());
+  const terminalEditor = !hasPane
     ? undefined
     : commandPath("nvim")
       ? { command: "nvim" as const, label: "Neovim" as const }
       : commandPath("vim")
         ? { command: "vim" as const, label: "Vim" as const }
         : undefined;
-  const viewer = !inHerdr
+  const viewer = !hasPane
     ? undefined
     : commandPath("bat")
       ? ("bat" as const)
@@ -145,10 +139,6 @@ export function availableFileActions(
       ? [{ key: "d", action: "diff" as const, label: "diff" }]
       : []),
   ];
-}
-
-function shellQuote(value: string): string {
-  return `'${value.replace(/'/g, `'"'"'`)}'`;
 }
 
 function absolutePath(cwd: string, match: FileMatch): string {
@@ -206,76 +196,6 @@ async function openEditor(
   }
 }
 
-function paneIdFromJson(
-  stdout: string,
-  key: "current" | "split",
-): string | undefined {
-  try {
-    const parsed = JSON.parse(stdout) as Record<string, any>;
-    return key === "current"
-      ? parsed?.result?.pane?.pane_id
-      : parsed?.result?.pane?.pane_id;
-  } catch {
-    return undefined;
-  }
-}
-
-async function openHerdrPane(
-  pi: ExtensionAPI,
-  cwd: string,
-  command: "bat" | "nvim",
-  path: string,
-  line?: number,
-): Promise<void> {
-  if (process.env.HERDR_ENV !== "1")
-    throw new Error(`${command} panes require Pi to be running inside Herdr`);
-  const resolvedCommand: "bat" | "cat" | "nvim" | "vim" =
-    command === "bat"
-      ? commandPath("bat")
-        ? "bat"
-        : "cat"
-      : commandPath("nvim")
-        ? "nvim"
-        : "vim";
-  const binary = commandPath(resolvedCommand);
-  if (!binary) {
-    throw new Error(
-      command === "bat"
-        ? "Neither bat nor cat was found in PATH"
-        : "Neither nvim nor vim was found in PATH",
-    );
-  }
-  const current = await pi.exec("herdr", ["pane", "current"], {
-    timeout: 5_000,
-  });
-  const currentPane = paneIdFromJson(current.stdout, "current");
-  if (current.code !== 0 || !currentPane)
-    throw new Error("Could not resolve the current Herdr pane");
-  const split = await pi.exec(
-    "herdr",
-    ["pane", "split", currentPane, "--direction", "right", "--focus"],
-    { timeout: 5_000 },
-  );
-  const pane = paneIdFromJson(split.stdout, "split");
-  if (split.code !== 0 || !pane)
-    throw new Error(split.stderr.trim() || "Could not create a Herdr pane");
-  const invocation =
-    resolvedCommand === "bat"
-      ? `cd ${shellQuote(cwd)} && ${shellQuote(binary)} --paging=always${line ? ` --highlight-line ${line}` : ""} -- ${shellQuote(path)}`
-      : resolvedCommand === "cat"
-        ? `cd ${shellQuote(cwd)} && ${shellQuote(binary)} -- ${shellQuote(path)}`
-        : `cd ${shellQuote(cwd)} && ${shellQuote(binary)}${line ? ` +${line}` : ""} -- ${shellQuote(path)}`;
-  const run = await pi.exec("herdr", ["pane", "run", pane, invocation], {
-    timeout: 5_000,
-  });
-  if (run.code !== 0) {
-    await pi.exec("herdr", ["pane", "close", pane], { timeout: 5_000 });
-    throw new Error(
-      run.stderr.trim() || `Could not start ${resolvedCommand} in Herdr`,
-    );
-  }
-}
-
 async function openDiff(
   pi: ExtensionAPI,
   cwd: string,
@@ -328,6 +248,6 @@ export async function performAction(
   if (action === "reveal") return reveal(pi, path);
   if (action === "zed") return openEditor(pi, match, ctx.cwd);
   if (action === "bat" || action === "nvim")
-    return openHerdrPane(pi, ctx.cwd, action, path, match.line);
+    return openFilePane(pi, ctx.cwd, action, path, match.line);
   return openDiff(pi, ctx.cwd, path);
 }

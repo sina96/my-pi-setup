@@ -8,7 +8,7 @@ Searches [skills.sh](https://skills.sh/) and installs skills via `npx skills`.
 ## Install globally
 
 ```bash
-npx skills add anthropics/skills@find-skills -g -y
+npx skills add vercel-labs/skills@find-skills -g -y
 ```
 
 Or copy the skill manually to `~/.agents/skills/find-skills/`.

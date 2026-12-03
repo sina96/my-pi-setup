@@ -1,12 +1,10 @@
-# Read-only batching with codemode
+# When to use Codemode
 
-Pi's built-in codemode already provides JavaScript orchestration. This setup uses
-it instead of adding a duplicate batch tool. Search and session-recall tools stay
-available directly and now expose structured data to scripts.
+Use Codemode when several calls can run independently or a script can return much less than the raw results. Keep a single small lookup direct.
 
-## Enable deliberately
+## Enable Codemode
 
-Merge these fields into personal or trusted-project settings, then `/reload`:
+Try it in one session with `pi --tools +codemode`. To keep it enabled, merge these fields into your user settings or a trusted project's settings, then run `/reload`:
 
 ```json
 {
@@ -15,15 +13,19 @@ Merge these fields into personal or trusted-project settings, then `/reload`:
 }
 ```
 
-The statusline shows `codemode⚡` when the tool is active and `codemode:off` when
-it is inactive. It measures the live active tool set, not whether a script is
-currently running. This document does not change your settings automatically.
+The footer shows `codemode⚡` when the tool is enabled, not just while a script is running. Use `mode: "on"` to keep direct calls available. Try `"only"` when tool declarations crowd the context and you want to route eligible tools through scripts.
 
-Start in normal mode; PLAN and review intentionally block codemode/MCP. The
-examples below perform read-only work, but enabling codemode is **not** a
-read-only sandbox: scripts can call any tool Pi makes callable. Permission hooks
-still apply to every nested call. `ask_user`, `task_list`, `finish_goal`, and
-`plan_complete` remain direct/model-only.
+## What to batch
+
+| Work | Use |
+| --- | --- |
+| Find and inspect code | Batch independent `simply_find`, `simply_grep`, and `read` calls. Let discovery finish before reading paths you don't know yet. |
+| Recall past work | Narrow the session paths first. Query at most three selected sessions at a time; each sends transcript content to a model and consumes quota. |
+| Inspect subagent progress | Filter one `subagent_list` snapshot. Use `subagent_check` for one run if needed. Results arrive automatically, so don't poll. |
+| Local evidence and current web research | Run one public web query alongside independent local reads. Prefer an installed search/fetch tool for iterative browsing. |
+| Decisions, workflow state, and child controls | Call `ask_user`, `task_list`, `finish_goal`, `plan_complete`, `subagent_spawn`, `subagent_wait`, and `subagent_cancel` directly. |
+
+Codemode is not a read-only sandbox. Nested tools still run under Pi's permission hooks, and a script error doesn't undo calls that already finished. PLAN and review block Codemode and MCP; use their direct inspection tools.
 
 ## Independent local searches
 
@@ -32,7 +34,7 @@ Ask Pi:
 > Use codemode to search extensions for registerTool and tool_call independently.
 > Return unique file paths and result-limit flags only. Do not modify files.
 
-The script can look like this (raw source inside a codemode call):
+Pass raw JavaScript to the tool:
 
 ```js
 const queries = ["registerTool", "tool_call"];
@@ -57,8 +59,17 @@ Both return `engine`, `resultCount`, `truncated`, and `limitReached`.
 `fullOutputPath` is present when the byte budget dropped records. That file holds
 the output **within the requested result limit**, not every possible match.
 
-Result caps are intentional. Narrow an incomplete search rather than claiming
-complete coverage. JSON and direct text output are bounded separately.
+If a search hits its result limit, narrow it before claiming complete coverage. JSON and direct text have separate limits.
+
+## Filter a subagent snapshot
+
+With `/subagents on`, Codemode can read status without pulling in child output. `subagent_list` returns `{ runs }`; `subagent_check` returns one run's status metadata. Call this only when you need a snapshot, not to wait for results:
+
+```js
+const { runs } = await tools.subagent_list({});
+return runs.filter(({ status }) => status === "running" || status === "interrupted")
+  .map(({ id, name, status }) => ({ id, name, status }));
+```
 
 ## Discover first, then batch selected-session questions
 
@@ -118,18 +129,7 @@ return results.map((result, i) => {
 });
 ```
 
-Keep **one native-web-search helper per batch**: it may refresh and rewrite shared
-OAuth credentials, so concurrent helper processes risk racing that file. Batch
-local reads around it; run multiple web queries sequentially. The helper sends
-its query/purpose to an external provider and may consume quota. Do not include
-private local content without approval. Preserve source URLs and verify important
-claims; the brief is a research lead, not proof.
-
-The helper's external model usage is not reported as Pi nested-model usage by
-`bash`, so Pi's cost display will not include that external call. A future native
-web-search tool could integrate authentication, cancellation, structured
-citations, usage reporting, and concurrency control; that is a separate change,
-not a reason to replace the working skill now.
+Use one helper per batch. It sends its query and purpose to the provider and can consume quota outside Pi's cost display. Keep private local evidence out of the web query unless the user approves. Verify important findings against the linked sources. For iterative browsing, use `searchTools()` to find an installed search or fetch tool.
 
 ## What was validated
 

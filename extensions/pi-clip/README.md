@@ -1,11 +1,8 @@
 # simply-pi-clip
 
-A compact clipboard helper inspired by the MIT-licensed
-[`bigboss2063/pi-clip`](https://github.com/bigboss2063/pi-clip).
+Use `/clip` to copy a code block, table, range, or other part of a response without selecting text with the mouse. Use Pi's built-in copy action for the whole last response.
 
-Pi already copies the complete last assistant response through its built-in copy
-action. This extension is for copying one precise piece without terminal mouse
-selection.
+Inspired by the MIT-licensed [`bigboss2063/pi-clip`](https://github.com/bigboss2063/pi-clip).
 
 ## Commands
 
@@ -29,7 +26,7 @@ selection.
 If `/clip` finds no code, table, list, or quote blocks, it copies the complete last
 response directly. With multiple blocks, Pi's built-in themed selector is used.
 
-## Deliberate differences from upstream
+## Differences from upstream
 
 This version is optimized for a small, auditable setup:
 

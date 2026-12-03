@@ -1,4 +1,3 @@
-import { StringEnum } from "@earendil-works/pi-ai";
 import type { ExtensionAPI, ExtensionContext, Theme } from "@earendil-works/pi-coding-agent";
 import { Text, truncateToWidth } from "@earendil-works/pi-tui";
 import { Type, type Static } from "typebox";
@@ -29,8 +28,8 @@ const MAX_WIDGET_TASKS = 8;
 export const COMPLETED_HIDE_DELAY_MS = 60_000;
 
 const TaskListSchema = Type.Object({
-  action: StringEnum(["set", "add", "update", "list", "clear"] as const, {
-    description: "Operation to perform",
+  action: Type.Enum(["set", "add", "update", "list", "clear"] as const, {
+    description: "Operation to perform", type: "string",
   }),
   tasks: Type.Optional(Type.Array(Type.String({ maxLength: MAX_TEXT_LENGTH }), {
     minItems: 1,
@@ -42,8 +41,8 @@ const TaskListSchema = Type.Object({
     description: "Task text for add, or replacement text for update",
   })),
   id: Type.Optional(Type.Integer({ minimum: 1, description: "Task id for update" })),
-  status: Type.Optional(StringEnum(["pending", "in_progress", "completed"] as const, {
-    description: "New task status for update",
+  status: Type.Optional(Type.Enum(["pending", "in_progress", "completed"] as const, {
+    description: "New task status for update", type: "string",
   })),
 });
 

@@ -1,12 +1,8 @@
 # simply-whimsical
 
-An expanded adaptation of Armin Ronacher's Apache-2.0
-[`whimsical.ts`](https://raw.githubusercontent.com/mitsuhiko/agent-stuff/refs/heads/main/extensions/whimsical.ts).
+`/whimsy` controls Pi's playful working messages. A separate pool sets the tone on the first turn; follow-ups draw from the full collection without immediate repeats.
 
-It replaces Pi's working message with hundreds of playful phrases from the
-upstream collection. This version keeps a separate pool of fun, exploratory
-first-turn messages, uses the full collection for follow-up turns, and avoids
-immediate repeats.
+Adapted from Armin Ronacher's Apache-2.0 [`whimsical.ts`](https://raw.githubusercontent.com/mitsuhiko/agent-stuff/refs/heads/main/extensions/whimsical.ts).
 
 Follow-up messages also include original short verbs and longer phrases for
 1990s nostalgia, board games, astronauts, absurdity, coffee, AI, noir,

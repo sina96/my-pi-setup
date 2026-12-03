@@ -1,12 +1,11 @@
 # simply-permission-gate
 
-An interactive safety gate for risky shell commands and sensitive file access,
-inspired by
+Pi asks for approval before running a matched shell command or accessing a sensitive path. Inspired by
 [`adrianapan/pikit/agent/extensions/permission-gate`](https://github.com/adrianapan/pikit/tree/7b6040512b8d005fe5035a60c321b2a0d71b1679/agent/extensions/permission-gate)
 and informed by
 [`@xynogen/pix-gate`](https://github.com/xynogen/pix-mono/tree/61da59bb2a954b6af894f55924f7c14eed2d0b0e/packages/pix-gate).
 
-Ordinary operations pass through without UI. Matched operations are classified:
+Operations that don't match pass without a prompt. Approval depends on severity:
 
 - **Critical** — deny-first, 15-second timeout, allow once only
 - **Dangerous** — allow-first, 30-second timeout, with exact-command session approval for Bash
@@ -293,14 +292,9 @@ own stricter bash policies. While one of those read-only gates is active, this
 extension does not ask for redundant approval; the active mode remains
 responsible for blocking the command.
 
-## Herdr integration
+## Terminal status
 
-While an approval dialog is open, the extension emits `herdr:blocked` so Herdr
-can show that the agent is waiting for user input. The root setup's
-`herdr-blocked-state` extension forwards that event to Herdr's socket; install it
-alongside an independent permission-gate installation when this integration is
-wanted. Concurrent approval requests are serialized to avoid overlapping
-dialogs.
+Pi reports when its approval dialog is waiting for input to compatible terminals such as Rex. Concurrent approvals are serialized to avoid overlapping dialogs.
 
 ## Limits
 

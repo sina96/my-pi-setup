@@ -1,15 +1,12 @@
 # simply-session-insights
 
-A tabbed, theme-aware Neovim-style popup for local Pi usage and current-context
-insights. The session parser is based on Armin Ronacher's Apache-2.0
+Use `/usage` to see which models, projects, and tools account for Pi activity, or inspect the current context. The local parser is based on Armin Ronacher's Apache-2.0
 [`session-breakdown.ts`](https://raw.githubusercontent.com/mitsuhiko/agent-stuff/refs/heads/main/extensions/session-breakdown.ts).
 
-The popup layout and tab treatment take visual inspiration from the MIT-licensed
+The tabs draw on the MIT-licensed
 [`pi-atlas`](https://github.com/MohnDoe/pi-atlas/tree/707f84fe3fd051dd2925a2a5959a319e7be5489d/media).
 The Context tab's block-grid presentation is inspired by Claude Code and the
-MIT-licensed [`pi-context`](https://github.com/ttttmr/pi-context), while its
-accounting and responsive rendering are independently implemented for this
-extension using only Pi's local APIs and session files.
+MIT-licensed [`pi-context`](https://github.com/ttttmr/pi-context). The estimates use Pi's API and local session files.
 
 ## Popup tabs
 

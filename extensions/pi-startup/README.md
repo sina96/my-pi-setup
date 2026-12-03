@@ -1,9 +1,9 @@
 # pi-startup
 
-A responsive startup dashboard for Pi, inspired by
+The startup header shows the Pi logo, resource counts, and keyboard hints. Inspired by
 [`adrianapan/pikit/agent/extensions/startup`](https://github.com/adrianapan/pikit/tree/7b6040512b8d005fe5035a60c321b2a0d71b1679/agent/extensions/startup).
 
-It replaces the old `pi-header` extension with a bordered, three-column view:
+The dashboard replaces `pi-header` and uses three columns:
 
 | Column | Content |
 |---|---|

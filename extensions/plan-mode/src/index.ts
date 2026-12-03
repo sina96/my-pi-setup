@@ -38,7 +38,9 @@ const PLAN_PROMPT = `You are in PLAN mode.
 
 Produce a concrete implementation plan, but do not modify files or project state. Reuse conversation and tool evidence; inspect only relevant project state that is missing or may have changed. Use only read-only tools. If a material requirement is ambiguous, use ask_user when available or ask one focused question in plain text.
 
-End with a section headed "## Plan". Make each step self-contained: name relevant files, describe exact changes, note important constraints, and include validation commands. Do not claim to have implemented anything.`;
+For substantial work, suggest draft-spec if available; keep drafts in chat while PLAN is read-only. If the user asks for grilling, load the available grilling skill and wait for their decisions before finalizing the plan. Offer a grilling session when unresolved trade-offs could change the design. During the interview, ask the next question instead of capturing a premature plan.
+
+When the plan is ready, end with a section headed "## Plan". Use that heading only for a plan ready for approval, not for interim notes or unanswered questions. Make each step self-contained: name relevant files, describe exact changes, note important constraints, and include validation commands. Do not claim to have implemented anything.`;
 
 function executePrompt(plan: string): string {
   return `You are in EXECUTE mode. Implement the approved plan below. Work through every step, validate the result, and call plan_complete only after all steps are complete. If the plan is invalidated by new evidence, stop and explain rather than silently changing its intent.
@@ -51,13 +53,27 @@ ${plan}
 function extractAssistantText(messages: unknown[]): string | undefined {
   for (let index = messages.length - 1; index >= 0; index -= 1) {
     const message = messages[index] as AssistantMessage;
-    if (message?.role !== "assistant" || message.stopReason === "error") continue;
+    if (message?.role !== "assistant") continue;
+    if (message.stopReason !== "stop") return undefined;
     const text = message.content
       .filter((part): part is TextContent => part.type === "text")
       .map((part) => part.text)
       .join("\n")
       .trim();
-    if (text) return text;
+    const lines = text.split(/\r?\n/);
+    let fence: string | undefined;
+    for (let i = 0; i < lines.length; i++) {
+      const marker = lines[i]!.match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
+      if (marker) {
+        if (!fence) fence = marker[1];
+        else if (marker[1]!.startsWith(fence) && !marker[2]!.trim()) fence = undefined;
+        continue;
+      }
+      if (!fence && /^## Plan[ \t]*$/.test(lines[i]!)) {
+        return lines.slice(i + 1).some((line) => line.trim()) ? lines.slice(i).join("\n") : undefined;
+      }
+    }
+    return undefined;
   }
   return undefined;
 }
@@ -203,12 +219,12 @@ export default function planMode(pi: ExtensionAPI) {
 
   pi.on("agent_end", (event, ctx) => {
     if (state.mode !== "plan") return;
-    const text = extractAssistantText(event.messages);
-    if (!text) return;
-    state.plan = text;
+    const plan = extractAssistantText(event.messages) ?? "";
+    if (!plan && !state.plan) return;
+    state.plan = plan;
     persist();
     updateUi(ctx);
-    if (ctx.hasUI) ctx.ui.notify("Plan captured. Run /plan execute or ask for refinement.", "info");
+    if (plan && ctx.hasUI) ctx.ui.notify("Plan captured. Run /plan execute or ask for refinement.", "info");
   });
 
   pi.on("session_tree", (_event, ctx) => {

@@ -1,8 +1,6 @@
 # simply-task-list
 
-A small, visible task tracker for Pi. It gives the model a `task_list` tool and
-renders the current work as a themed widget above the editor, so you can see what
-is pending, active, and complete while the agent works.
+`task_list` shows pending, active, and completed work above the Pi editor.
 
 Inspired by:
 

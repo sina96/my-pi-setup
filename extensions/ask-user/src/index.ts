@@ -91,48 +91,43 @@ export default function askUser(pi: ExtensionAPI) {
         );
       }
 
-      pi.events.emit("herdr:blocked", { active: true, label: "Waiting for user response" });
-      try {
-        const dialogOptions = {
-          ...(timeout > 0 ? { timeout } : {}),
-          ...(signal ? { signal } : {}),
-        };
-        let answer: string | undefined;
-        let kind: AskUserDetails["kind"] = "freeform";
+      const dialogOptions = {
+        ...(timeout > 0 ? { timeout } : {}),
+        ...(signal ? { signal } : {}),
+      };
+      let answer: string | undefined;
+      let kind: AskUserDetails["kind"] = "freeform";
 
-        if (options.length === 0) {
-          answer = await ctx.ui.input(params.question, params.context ?? "Type your answer", dialogOptions);
-        } else {
-          const choices = options.map(optionDisplay);
-          if (allowFreeform) choices.push(FREEFORM_LABEL);
-          const title = params.context ? `${params.question}\n${params.context}` : params.question;
-          const selected = await ctx.ui.select(title, choices, dialogOptions);
-          if (!selected) {
-            return result(params, null, "cancelled", "User dismissed the question without answering. Do not assume a choice.");
-          }
-
-          if (selected === FREEFORM_LABEL) {
-            answer = await ctx.ui.input(params.question, "Type your answer", dialogOptions);
-          } else {
-            const selectedIndex = choices.indexOf(selected);
-            answer = options[selectedIndex]?.label;
-            kind = "selection";
-          }
-        }
-
-        const normalized = answer?.trim();
-        if (!normalized) {
+      if (options.length === 0) {
+        answer = await ctx.ui.input(params.question, params.context ?? "Type your answer", dialogOptions);
+      } else {
+        const choices = options.map(optionDisplay);
+        if (allowFreeform) choices.push(FREEFORM_LABEL);
+        const title = params.context ? `${params.question}\n${params.context}` : params.question;
+        const selected = await ctx.ui.select(title, choices, dialogOptions);
+        if (!selected) {
           return result(params, null, "cancelled", "User dismissed the question without answering. Do not assume a choice.");
         }
-        return result(
-          params,
-          normalized,
-          kind,
-          kind === "selection" ? `User selected: ${normalized}` : `User answered: ${normalized}`,
-        );
-      } finally {
-        pi.events.emit("herdr:blocked", { active: false });
+
+        if (selected === FREEFORM_LABEL) {
+          answer = await ctx.ui.input(params.question, "Type your answer", dialogOptions);
+        } else {
+          const selectedIndex = choices.indexOf(selected);
+          answer = options[selectedIndex]?.label;
+          kind = "selection";
+        }
       }
+
+      const normalized = answer?.trim();
+      if (!normalized) {
+        return result(params, null, "cancelled", "User dismissed the question without answering. Do not assume a choice.");
+      }
+      return result(
+        params,
+        normalized,
+        kind,
+        kind === "selection" ? `User selected: ${normalized}` : `User answered: ${normalized}`,
+      );
     },
 
     renderCall(args, theme) {

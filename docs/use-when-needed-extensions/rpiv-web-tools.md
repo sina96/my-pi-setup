@@ -1,6 +1,6 @@
-# rpiv-web-tools — third-party referral
+# rpiv-web-tools
 
-> This is **not my extension** and no upstream code is vendored here.
+Optional upstream package for adding web search and page fetch to Pi.
 
 - Package: [`@juicesharp/rpiv-web-tools`](https://www.npmjs.com/package/@juicesharp/rpiv-web-tools)
 - Repository: <https://github.com/juicesharp/rpiv-mono/tree/main/packages/rpiv-web-tools>
@@ -9,7 +9,7 @@
 
 ## What it provides
 
-A Pi extension that gives the main agent two first-class tools:
+The package adds two tools:
 
 - `web_search` — returns titled web results with URLs and snippets.
 - `web_fetch` — retrieves an HTTP(S) page as text for direct source inspection.

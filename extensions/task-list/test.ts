@@ -180,7 +180,8 @@ test("completed snapshots hide immediately after their persisted deadline on res
   assert.equal(h.widgets.at(-1)?.[1], undefined);
 });
 
-test("completed lists hide after one minute and /tasks reveals them", async () => {
+test("completed lists hide after one minute and /tasks reveals them", async (t) => {
+  t.mock.method(Date, "now", () => 1_000_000);
   const originalSetTimeout = globalThis.setTimeout;
   let scheduled: (() => void) | undefined;
   globalThis.setTimeout = ((callback: (...args: any[]) => void, delay?: number) => {

@@ -5,9 +5,9 @@ license: Apache-2.0
 compatibility: Requires the GitHub CLI (`gh`), network access, and authentication for private data or write operations.
 ---
 
-# GitHub Skill
+# GitHub
 
-Use the `gh` CLI for GitHub-hosted resources. Continue using `git` for local status, diffs, commits, branches, history, and ordinary remote operations.
+Use `gh` for GitHub resources and `git` for repository operations.
 
 Adapted from [`mitsuhiko/agent-stuff`](https://github.com/mitsuhiko/agent-stuff/blob/ec07efbfc6ee847cc47dce07ee581f355b37a671/skills/github/SKILL.md) at commit `ec07efbfc6ee847cc47dce07ee581f355b37a671`, under Apache-2.0.
 
