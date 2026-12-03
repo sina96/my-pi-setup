@@ -1,9 +1,9 @@
 # simply-file-search
 
-A small, local Pi extension inspired by
+Search filenames and file contents with `simply_find` and `simply_grep`. Inspired by
 [`davis7dotsh/my-pi-setup/extensions/file-search`](https://github.com/davis7dotsh/my-pi-setup/tree/4a37b7830bda00d4a7e861218f70e70097ddf2e8/extensions/file-search).
 
-It prefers executables already available in `PATH` and never downloads binaries:
+The tools use binaries from `PATH`:
 
 - `simply_find` uses `fd`; when `fzf` is also present, queries are fuzzy-ranked
   through `fzf`.

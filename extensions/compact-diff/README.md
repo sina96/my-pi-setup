@@ -1,9 +1,6 @@
 # compact-diff
 
-A small, dependency-free Git diff viewer for Pi. It opens `/diff` in a centered
-popup, supports Vim and arrow-key navigation, can prepare focused analysis
-prompts, and opens the selected working-tree file with Zed or tools in a Herdr
-pane.
+`/diff` opens a Git diff in a Pi popup. Use Vim keys or arrows to navigate, draft a question about a line, or open the working-tree file in an editor. The popup has no runtime dependencies; terminal pane actions use Rex or tmux.
 
 ## Usage
 
@@ -34,8 +31,8 @@ Arguments are passed to `git diff`. For safety, `--ext-diff`, `--textconv`, and
 The open palette provides:
 
 - `z` — open the current file and line in Zed, VS Code, or VSCodium
-- `n` — open it in Neovim, or fall back to Vim, in a focused Herdr pane
-- `b` — open it with `bat`, or fall back to `cat`, in a focused Herdr pane
+- `n` — open it in Neovim, or fall back to Vim, in a focused terminal pane
+- `b` — open it with `bat`, or fall back to `cat`, in a focused terminal pane
 - `r` — reveal it in Finder or the platform file manager
 - `y` — copy `path:line`
 
@@ -49,7 +46,7 @@ edited first.
 - Pi interactive TUI
 - Git
 - Optional: Zed, VS Code, or VSCodium CLI
-- Optional: Herdr plus Neovim/Vim or bat/cat
+- Optional: an active Rex or tmux pane plus Neovim/Vim or bat/cat
 
 ## Try independently
 
@@ -57,7 +54,7 @@ edited first.
 pi -e ./extensions/compact-diff
 ```
 
-The open palette is capability-aware: pane actions are hidden outside Herdr,
+The open palette is capability-aware: pane actions are hidden outside Rex or tmux,
 Neovim falls back to Vim, `bat` falls back to `cat`, and the graphical-editor
 action is hidden when neither Zed nor a VS Code-compatible CLI is available.
 The action executor still revalidates availability in case the environment

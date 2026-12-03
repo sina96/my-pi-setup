@@ -3,11 +3,12 @@
 // Vendored from mitsuhiko/agent-stuff at commit
 // d265b8ef32f896d3ef3bc6a45bd7b8e0d02150e0 (Apache-2.0).
 
-import { existsSync, readFileSync, writeFileSync, realpathSync } from "fs";
-import { spawnSync, execSync } from "child_process";
-import { homedir } from "os";
-import { dirname, isAbsolute, join, resolve } from "path";
-import { fileURLToPath, pathToFileURL } from "url";
+import { readFileSync, realpathSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { homedir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+import { selectModel } from "./model-selection.mjs";
 
 function parseArgs(argv) {
 	const out = {
@@ -90,7 +91,7 @@ function parseArgs(argv) {
 
 function usage() {
 	return `Usage:
-  node search.mjs "<query>" [--purpose "<why>"] [--provider openai-codex|anthropic] [--model <id>] [--json]
+  node search.mjs "<query>" [--purpose "<why>"] [--provider openai-codex|openai|anthropic] [--model <id>] [--json]
 
 Examples:
   node search.mjs "latest python release" --purpose "update dependency notes"
@@ -100,62 +101,7 @@ Examples:
 }
 
 function readJson(path, fallback = {}) {
-	if (!existsSync(path)) return fallback;
-	try {
-		return JSON.parse(readFileSync(path, "utf8"));
-	} catch {
-		return fallback;
-	}
-}
-
-function writeJson(path, value) {
-	writeFileSync(path, `${JSON.stringify(value, null, 2)}\n`, "utf8");
-}
-
-function resolveConfigValue(config) {
-	if (typeof config !== "string" || !config) return undefined;
-	if (config.startsWith("!")) {
-		try {
-			const out = execSync(config.slice(1), {
-				encoding: "utf8",
-				timeout: 10000,
-				stdio: ["ignore", "pipe", "ignore"],
-			}).trim();
-			return out || undefined;
-		} catch {
-			return undefined;
-		}
-	}
-	return process.env[config] || config;
-}
-
-function getAgentDir() {
-	const configured = process.env.PI_CODING_AGENT_DIR;
-	if (!configured) return join(homedir(), ".pi", "agent");
-	if (configured === "~") return homedir();
-	if (configured.startsWith("~/")) return join(homedir(), configured.slice(2));
-	return configured;
-}
-
-function normalizeProvider(provider) {
-	if (!provider) return undefined;
-	const p = String(provider).toLowerCase().trim();
-	if (p.includes("anthropic") || p.includes("claude")) return "anthropic";
-	if (p.includes("codex") || p === "openai" || p.startsWith("openai")) return "openai-codex";
-	return undefined;
-}
-
-function pickProvider(argProvider, settings, auth) {
-	const forced = normalizeProvider(argProvider);
-	if (forced) return forced;
-
-	const fromSettings = normalizeProvider(settings?.defaultProvider);
-	if (fromSettings) return fromSettings;
-
-	if (auth?.["openai-codex"]) return "openai-codex";
-	if (auth?.anthropic) return "anthropic";
-
-	throw new Error("Could not determine provider. Pass --provider openai-codex|anthropic");
+	try { return JSON.parse(readFileSync(path, "utf8")); } catch { return fallback; }
 }
 
 function decodeJwtAccountId(jwt) {
@@ -170,241 +116,30 @@ function decodeJwtAccountId(jwt) {
 	}
 }
 
-function findPiExecutable() {
-	const cmd = process.platform === "win32" ? "where" : "which";
-	const result = spawnSync(cmd, ["pi"], { encoding: "utf8" });
-	if (result.status !== 0) return undefined;
-	const first = result.stdout
-		.split(/\r?\n/)
-		.map((x) => x.trim())
-		.find(Boolean);
-	return first || undefined;
-}
-
-function collectModuleCandidates(fileName = "index.js", envVarName = "PI_AI_MODULE_PATH") {
-	const candidates = new Set();
-
-	const add = (p) => {
-		if (!p) return;
-		const abs = isAbsolute(p) ? p : resolve(p);
-		candidates.add(abs);
-	};
-
-	if (envVarName && process.env[envVarName]) add(process.env[envVarName]);
-
-	const cwd = process.cwd();
-	const scriptDir = dirname(fileURLToPath(import.meta.url));
-	for (const start of [cwd, scriptDir]) {
-		let dir = start;
-		for (let i = 0; i < 8; i++) {
-			add(join(dir, "node_modules", "@earendil-works", "pi-ai", "dist", fileName));
-			add(join(dir, "packages", "ai", "dist", fileName));
-			add(join(dir, "ai", "dist", fileName));
-			const parent = dirname(dir);
-			if (parent === dir) break;
-			dir = parent;
-		}
-	}
-
-	const piExec = findPiExecutable();
-	if (piExec) {
+async function loadPiSdk() {
+	const cli = spawnSync(process.platform === "win32" ? "where" : "which", ["pi"], { encoding: "utf8" }).stdout?.trim().split(/\r?\n/)[0];
+	const roots = [process.env.PI_MANAGED_INSTALL_ROOT, join(homedir(), ".pi", "agent", "install")];
+	const candidates = [];
+	if (process.env.PI_SDK_MODULE_PATH) candidates.push(resolve(process.env.PI_SDK_MODULE_PATH));
+	let realCli;
+	try { if (cli) realCli = realpathSync(cli); } catch { /* optional CLI discovery */ }
+	if (realCli) roots.push(join(dirname(realCli), "..", "install"));
+	for (const root of new Set(roots.filter(Boolean))) {
 		try {
-			const piReal = realpathSync(piExec);
-			const piDir = dirname(piReal);
-			add(join(piDir, "..", "..", "ai", "dist", fileName));
-			add(join(piDir, "..", "..", "pi-ai", "dist", fileName));
-			add(join(piDir, "..", "node_modules", "@earendil-works", "pi-ai", "dist", fileName));
-			add(join(piDir, "..", "..", "node_modules", "@earendil-works", "pi-ai", "dist", fileName));
-		} catch {
-			// ignore
-		}
-	}
-
-	add(join(homedir(), "Development", "pi-mono", "packages", "ai", "dist", fileName));
-
-	return Array.from(candidates);
-}
-
-async function loadPiAi() {
-	const tried = [];
-
-	try {
-		return await import("@earendil-works/pi-ai");
-	} catch (err) {
-		tried.push(`@earendil-works/pi-ai (${err?.code || err?.message || "not found"})`);
-	}
-
-	for (const candidate of collectModuleCandidates("index.js", "PI_AI_MODULE_PATH")) {
-		if (!existsSync(candidate)) continue;
-		try {
-			return await import(pathToFileURL(candidate).href);
-		} catch (err) {
-			tried.push(`${candidate} (${err?.code || err?.message || "failed"})`);
-		}
-	}
-
-	throw new Error(
-		`Could not load @earendil-works/pi-ai. Set PI_AI_MODULE_PATH to its dist/index.js.\nTried:\n- ${tried.join("\n- ")}`,
-	);
-}
-
-async function loadPiAiOAuth(piAi) {
-	if (typeof piAi?.getOAuthApiKey === "function") {
-		return { getOAuthApiKey: piAi.getOAuthApiKey.bind(piAi) };
-	}
-
-	const tried = [];
-
-	try {
-		const oauth = await import("@earendil-works/pi-ai/oauth");
-		if (typeof oauth.getOAuthApiKey === "function") {
-			return { getOAuthApiKey: oauth.getOAuthApiKey.bind(oauth) };
-		}
-		tried.push("@earendil-works/pi-ai/oauth (missing getOAuthApiKey export)");
-	} catch (err) {
-		tried.push(`@earendil-works/pi-ai/oauth (${err?.code || err?.message || "not found"})`);
-	}
-
-	for (const candidate of collectModuleCandidates("oauth.js", "PI_AI_OAUTH_MODULE_PATH")) {
-		if (!existsSync(candidate)) continue;
-		try {
-			const oauth = await import(pathToFileURL(candidate).href);
-			if (typeof oauth.getOAuthApiKey === "function") {
-				return { getOAuthApiKey: oauth.getOAuthApiKey.bind(oauth) };
+			const release = readFileSync(join(root, "current-version"), "utf8").trim();
+			if (/^\d+\.\d+\.\d+[\w.+-]*$/.test(release)) {
+				candidates.push(join(root, "releases", release, "node_modules", "@earendil-works", "pi-coding-agent", "dist", "index.js"));
 			}
-			tried.push(`${candidate} (missing getOAuthApiKey export)`);
-		} catch (err) {
-			tried.push(`${candidate} (${err?.code || err?.message || "failed"})`);
-		}
+		} catch { /* not a managed install */ }
 	}
-
-	return {
-		getOAuthApiKey: undefined,
-		error: `Could not load getOAuthApiKey. Set PI_AI_OAUTH_MODULE_PATH to pi-ai dist/oauth.js.\nTried:\n- ${tried.join("\n- ")}`,
-	};
-}
-
-function parseExpiryTimestamp(expires) {
-	if (typeof expires === "number" && Number.isFinite(expires)) {
-		if (expires <= 0) return undefined;
-		return expires < 1_000_000_000_000 ? expires * 1000 : expires;
+	if (realCli) candidates.push(join(dirname(realCli), "index.js"));
+	for (const entry of [...new Set(candidates)].map((path) => pathToFileURL(resolve(path)).href).concat("@earendil-works/pi-coding-agent")) {
+		try {
+			const sdk = await import(entry);
+			if (sdk.ModelRuntime && sdk.getAgentDir) return sdk;
+		} catch { /* try next installation */ }
 	}
-
-	if (typeof expires === "string") {
-		const trimmed = expires.trim();
-		if (!trimmed) return undefined;
-
-		const numeric = Number(trimmed);
-		if (Number.isFinite(numeric)) {
-			return parseExpiryTimestamp(numeric);
-		}
-
-		const parsed = Date.parse(trimmed);
-		if (Number.isFinite(parsed)) return parsed;
-	}
-
-	return undefined;
-}
-
-function getCachedOAuthAccess(entry, now = Date.now()) {
-	if (!entry || typeof entry !== "object") return undefined;
-
-	const apiKey = resolveConfigValue(entry.access);
-	if (!apiKey) return undefined;
-
-	const expiresAt = parseExpiryTimestamp(entry.expires);
-	if (!expiresAt) return undefined;
-
-	if (now + 30_000 >= expiresAt) return undefined;
-
-	return {
-		apiKey,
-		accountId: entry.accountId,
-	};
-}
-
-function pickFastModel(provider, requestedModel, piAi) {
-	const models = typeof piAi.getModels === "function" ? piAi.getModels(provider) : [];
-	if (!Array.isArray(models) || models.length === 0) {
-		if (requestedModel) return { id: requestedModel, baseUrl: undefined };
-		if (provider === "openai-codex") return { id: "gpt-5.4-mini", baseUrl: "https://chatgpt.com/backend-api" };
-		return { id: "claude-haiku-4-5", baseUrl: "https://api.anthropic.com" };
-	}
-
-	if (requestedModel) {
-		const exact = models.find((m) => m.id === requestedModel);
-		if (exact) return exact;
-		return { ...models[0], id: requestedModel };
-	}
-
-	const preferredIds =
-		provider === "openai-codex"
-			? ["gpt-5.4-mini", "gpt-5.3-codex-spark", "gpt-5.1", "gpt-5.1-codex-mini"]
-			: ["claude-haiku-4-5", "claude-3-5-haiku-latest", "claude-3-5-haiku-20241022"];
-
-	for (const id of preferredIds) {
-		const found = models.find((m) => m.id === id);
-		if (found) return found;
-	}
-
-	const heuristic = models.find((m) => /mini|haiku|spark|flash|fast/i.test(m.id));
-	return heuristic || models[0];
-}
-
-async function resolveApiKey(provider, auth, authPath, piAi) {
-	const entry = auth?.[provider];
-	if (!entry) {
-		throw new Error(`No credentials for provider '${provider}' in ${authPath}`);
-	}
-
-	const inferredType = entry.type || (entry.access && entry.refresh ? "oauth" : entry.key ? "api_key" : undefined);
-
-	if (inferredType === "api_key") {
-		const key = resolveConfigValue(entry.key);
-		if (!key) throw new Error(`API key for ${provider} is empty or unresolved.`);
-		return { apiKey: key, accountId: entry.accountId };
-	}
-
-	if (inferredType !== "oauth") {
-		throw new Error(`Unsupported credential type for ${provider}: ${String(entry.type || "unknown")}`);
-	}
-
-	const fallbackToken = getCachedOAuthAccess(entry);
-	const oauth = await loadPiAiOAuth(piAi);
-
-	if (typeof oauth.getOAuthApiKey !== "function") {
-		if (fallbackToken) return fallbackToken;
-		throw new Error(oauth.error || "Loaded pi-ai module does not export getOAuthApiKey");
-	}
-
-	const oauthCreds = {};
-	for (const [k, v] of Object.entries(auth || {})) {
-		if (v && (v.type === "oauth" || (v.access && v.refresh && v.expires))) {
-			oauthCreds[k] = v;
-		}
-	}
-
-	let refreshed;
-	try {
-		refreshed = await oauth.getOAuthApiKey(provider, oauthCreds);
-	} catch (err) {
-		if (fallbackToken) return fallbackToken;
-		throw err;
-	}
-
-	if (!refreshed?.apiKey) {
-		if (fallbackToken) return fallbackToken;
-		throw new Error(`No OAuth credentials available for provider '${provider}'`);
-	}
-
-	const mergedCred = { type: "oauth", ...(entry || {}), ...(refreshed.newCredentials || {}) };
-	auth[provider] = mergedCred;
-	writeJson(authPath, auth);
-
-	return {
-		apiKey: refreshed.apiKey,
-		accountId: mergedCred.accountId,
-	};
+	throw new Error("Could not load the Pi 1.8 SDK. Set PI_SDK_MODULE_PATH to pi-coding-agent/dist/index.js.");
 }
 
 function buildUserPrompt(query, purpose) {
@@ -433,12 +168,41 @@ function extractEventData(chunk) {
 	return payload;
 }
 
-async function runCodexSearch({ model, apiKey, accountId, query, purpose, timeoutMs, baseUrl, temperature, topP }) {
-	const tokenAccountId = accountId || decodeJwtAccountId(apiKey);
-	if (!tokenAccountId) {
+function mergeHeaders(...layers) {
+	const headers = new Headers();
+	for (const layer of layers) {
+		for (const [name, value] of Object.entries(layer ?? {})) {
+			if (value === null) headers.delete(name);
+			else if (value !== undefined) headers.set(name, value);
+		}
+	}
+	return headers;
+}
+
+function bearerToken(headers) {
+	return /^Bearer\s+(\S+)$/i.exec(headers.get("authorization") ?? "")?.[1];
+}
+
+async function runOpenAISearch({ provider, model, apiKey, headerLayers, query, purpose, timeoutMs, baseUrl, temperature, topP }) {
+	const codex = provider === "openai-codex";
+	const tokenAccountId = decodeJwtAccountId(apiKey);
+	const headers = mergeHeaders({
+		...(apiKey ? { authorization: `Bearer ${apiKey}` } : {}),
+		...(codex && tokenAccountId ? { "chatgpt-account-id": tokenAccountId } : {}),
+		"content-type": "application/json",
+		accept: "text/event-stream",
+		"OpenAI-Beta": "responses=experimental",
+		...(codex ? { originator: "pi-native-web-search-skill" } : {}),
+	}, ...headerLayers);
+	const token = bearerToken(headers);
+	if (!apiKey && !token) throw new Error(`No usable credentials for ${provider}`);
+	if (codex && !headers.has("chatgpt-account-id")) {
 		throw new Error("Could not determine ChatGPT account ID for openai-codex token.");
 	}
 
+	const endpoint = codex ? resolveCodexUrl(baseUrl) : `${(baseUrl || "https://api.openai.com/v1").replace(/\/+$/, "").replace(/\/responses$/, "")}/responses`;
+	// Match Pi's direct OpenAI route: non-sk credentials are ChatGPT access tokens.
+	const chatGPTSignIn = provider === "openai" && endpoint === "https://api.openai.com/v1/responses" && token && !token.startsWith("sk-");
 	const body = {
 		model,
 		store: false,
@@ -446,24 +210,16 @@ async function runCodexSearch({ model, apiKey, accountId, query, purpose, timeou
 		instructions: buildSystemPrompt(),
 		input: [{ role: "user", content: buildUserPrompt(query, purpose) }],
 		tools: [{ type: "web_search" }],
-		tool_choice: "auto",
-		...(Number.isFinite(temperature) ? { temperature } : {}),
+		tool_choice: "required",
+		...(!chatGPTSignIn && Number.isFinite(temperature) ? { temperature } : {}),
 		...(Number.isFinite(topP) ? { top_p: topP } : {}),
 	};
 
-	const endpoint = resolveCodexUrl(baseUrl);
-	const signal = typeof AbortSignal !== "undefined" && AbortSignal.timeout ? AbortSignal.timeout(timeoutMs) : undefined;
+	const signal = AbortSignal.timeout(timeoutMs);
 
 	const res = await fetch(endpoint, {
 		method: "POST",
-		headers: {
-			authorization: `Bearer ${apiKey}`,
-			"chatgpt-account-id": tokenAccountId,
-			"content-type": "application/json",
-			accept: "text/event-stream",
-			"OpenAI-Beta": "responses=experimental",
-			originator: "pi-native-web-search-skill",
-		},
+		headers,
 		body: JSON.stringify(body),
 		signal,
 	});
@@ -476,16 +232,15 @@ async function runCodexSearch({ model, apiKey, accountId, query, purpose, timeou
 		throw new Error("Codex response had no body");
 	}
 
-	const reader = res.body.getReader();
 	const decoder = new TextDecoder();
 	let buffer = "";
 	let text = "";
 	let fallbackText = "";
+	let searched = false;
+	let completed = false;
 
-	while (true) {
-		const { done, value } = await reader.read();
-		if (done) break;
-		buffer += decoder.decode(value, { stream: true });
+	stream: for await (const value of res.body) {
+		buffer = (buffer + decoder.decode(value, { stream: true })).replace(/\r\n/g, "\n");
 
 		let idx = buffer.indexOf("\n\n");
 		while (idx !== -1) {
@@ -502,6 +257,8 @@ async function runCodexSearch({ model, apiKey, accountId, query, purpose, timeou
 			} catch {
 				continue;
 			}
+
+			if (event.type === "response.web_search_call.completed" || event.item?.type === "web_search_call" && event.item.status === "completed") searched = true;
 
 			if (event.type === "response.output_text.delta" && typeof event.delta === "string") {
 				text += event.delta;
@@ -521,11 +278,22 @@ async function runCodexSearch({ model, apiKey, accountId, query, purpose, timeou
 			}
 
 			if (event.type === "response.failed") {
-				throw new Error(event.response?.error?.message || "Codex response failed");
+				throw new Error(event.response?.error?.message || "OpenAI response failed");
+			}
+			if (event.type === "response.incomplete") throw new Error("OpenAI response was incomplete");
+			if (event.type === "response.completed" || (codex && event.type === "response.done")) {
+				const status = event.response?.status;
+				if ((status ?? (event.type === "response.completed" ? "completed" : undefined)) !== "completed") {
+					throw new Error("OpenAI response was incomplete");
+				}
+				completed = true;
+				break stream;
 			}
 		}
 	}
 
+	if (!completed) throw new Error("OpenAI stream ended without a completed response");
+	if (!searched) throw new Error("The provider returned no completed web search.");
 	const finalText = (text || fallbackText || "").trim();
 	if (!finalText) {
 		throw new Error("Codex returned an empty response");
@@ -533,11 +301,11 @@ async function runCodexSearch({ model, apiKey, accountId, query, purpose, timeou
 	return finalText;
 }
 
-function buildAnthropicHeaders(apiKey) {
-	const oauthToken = typeof apiKey === "string" && apiKey.includes("sk-ant-oat");
+function buildAnthropicHeaders(apiKey, authorizationToken) {
+	const oauthToken = (apiKey ?? authorizationToken)?.includes("sk-ant-oat");
 	if (oauthToken) {
 		return {
-			authorization: `Bearer ${apiKey}`,
+			...(apiKey ? { authorization: `Bearer ${apiKey}` } : {}),
 			"anthropic-version": "2023-06-01",
 			"anthropic-beta": "claude-code-20250219,oauth-2025-04-20,web-search-2025-03-05",
 			"content-type": "application/json",
@@ -547,7 +315,7 @@ function buildAnthropicHeaders(apiKey) {
 		};
 	}
 	return {
-		"x-api-key": apiKey,
+		...(apiKey ? { "x-api-key": apiKey } : {}),
 		"anthropic-version": "2023-06-01",
 		"anthropic-beta": "web-search-2025-03-05",
 		"content-type": "application/json",
@@ -555,7 +323,10 @@ function buildAnthropicHeaders(apiKey) {
 	};
 }
 
-async function runAnthropicSearch({ model, apiKey, query, purpose, timeoutMs, temperature, topP }) {
+async function runAnthropicSearch({ model, provider, apiKey, headerLayers, baseUrl, query, purpose, timeoutMs, temperature, topP }) {
+	const token = bearerToken(mergeHeaders(...headerLayers));
+	const headers = mergeHeaders(buildAnthropicHeaders(apiKey, token), ...headerLayers);
+	if (!headers.get("x-api-key") && !bearerToken(headers)) throw new Error(`No usable credentials for ${provider}`);
 	const body = {
 		model,
 		max_tokens: 1800,
@@ -568,9 +339,9 @@ async function runAnthropicSearch({ model, apiKey, query, purpose, timeoutMs, te
 
 	const signal = typeof AbortSignal !== "undefined" && AbortSignal.timeout ? AbortSignal.timeout(timeoutMs) : undefined;
 
-	const res = await fetch("https://api.anthropic.com/v1/messages", {
+	const res = await fetch(`${(baseUrl || "https://api.anthropic.com").replace(/\/+$/, "").replace(/\/v1$/, "")}/v1/messages`, {
 		method: "POST",
-		headers: buildAnthropicHeaders(apiKey),
+		headers,
 		body: JSON.stringify(body),
 		signal,
 	});
@@ -587,6 +358,10 @@ async function runAnthropicSearch({ model, apiKey, query, purpose, timeoutMs, te
 		throw new Error("Anthropic returned non-JSON response");
 	}
 
+	if (parsed.stop_reason === "pause_turn") throw new Error("Anthropic response was incomplete (pause_turn)");
+	if (!(parsed.content || []).some((item) => item.type === "web_search_tool_result" && Array.isArray(item.content))) {
+		throw new Error("Anthropic returned no successful web search.");
+	}
 	const text = (parsed.content || [])
 		.filter((item) => item.type === "text" && typeof item.text === "string")
 		.map((item) => item.text)
@@ -607,39 +382,37 @@ async function main() {
 		process.exit(args.help ? 0 : 1);
 	}
 
+	const { getAgentDir, ModelRuntime } = await loadPiSdk();
 	const agentDir = getAgentDir();
-	const authPath = join(agentDir, "auth.json");
-	const settingsPath = join(agentDir, "settings.json");
-	const auth = readJson(authPath, {});
-	const settings = readJson(settingsPath, {});
-
-	const provider = pickProvider(args.provider, settings, auth);
-	const piAi = await loadPiAi();
-	const model = pickFastModel(provider, args.model, piAi);
-	const { apiKey, accountId } = await resolveApiKey(provider, auth, authPath, piAi);
-
-	const text =
-		provider === "openai-codex"
-			? await runCodexSearch({
-					model: model.id,
-					apiKey,
-					accountId,
-					query: args.query,
-					purpose: args.purpose,
-					timeoutMs: args.timeoutMs,
-					baseUrl: model.baseUrl,
-					temperature: args.temperature,
-					topP: args.topP,
-			  })
-			: await runAnthropicSearch({
-					model: model.id,
-					apiKey,
-					query: args.query,
-					purpose: args.purpose,
-					timeoutMs: args.timeoutMs,
-					temperature: args.temperature,
-					topP: args.topP,
-			  });
+	const settings = readJson(join(agentDir, "settings.json"));
+	const runtime = await ModelRuntime.create({
+		authPath: join(agentDir, "auth.json"),
+		modelsPath: join(agentDir, "models.json"),
+		modelsStorePath: join(agentDir, "models-store.json"),
+		allowModelNetwork: false,
+	});
+	const current = process.env.PI_PROVIDER && process.env.PI_MODEL
+		? { provider: process.env.PI_PROVIDER, id: process.env.PI_MODEL }
+		: { provider: settings.defaultProvider, id: settings.defaultModel };
+	const candidates = runtime.getModels().filter((model) => runtime.hasConfiguredAuth(model.provider));
+	const model = selectModel(candidates, current, args);
+	let resolved;
+	try {
+		resolved = await runtime.getAuth(model, { signal: AbortSignal.timeout(args.timeoutMs) });
+	} finally {
+		await runtime.settleCredentialWrites();
+	}
+	if (!resolved?.auth) throw new Error(`No usable credentials for ${model.provider}`);
+	const provider = model.provider;
+	const search = provider === "anthropic" ? runAnthropicSearch : runOpenAISearch;
+	const text = await search({
+		...args,
+		provider,
+		model: model.id,
+		apiKey: resolved.auth.apiKey,
+		headerLayers: [model.headers, resolved.auth.headers],
+		baseUrl: resolved.auth.baseUrl ?? model.baseUrl,
+	});
 
 	if (args.json) {
 		console.log(

@@ -1,8 +1,6 @@
 # minimal-statusline
 
-A dependency-free native Pi footer. It replaces the former Starship-backed
-statusline with Pi's own model, thinking, context, Git, and session-usage data.
-It never invokes Starship or any other subprocess.
+The footer shows the project, Git state, model, thinking, context, session usage, and whether Codemode is enabled. It may run `java -version` at session start for Maven or Gradle projects without a declared JVM version; otherwise it reads Pi's data without starting subprocesses.
 
 ## Layouts
 

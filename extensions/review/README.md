@@ -1,9 +1,9 @@
 # simply-review
 
-A compact, read-only code review workflow based on Armin Ronacher's Apache-2.0
+Use `/review` to inspect a diff without editing it. Based on Armin Ronacher's Apache-2.0
 [`review.ts`](https://raw.githubusercontent.com/mitsuhiko/agent-stuff/refs/heads/main/extensions/review.ts).
 
-This version is tailored to this setup's safety and modularity preferences:
+Review mode reads the diff under these limits:
 
 - It **never checks out a branch or PR**.
 - It does not create session branches, run autonomous fix loops, or implement

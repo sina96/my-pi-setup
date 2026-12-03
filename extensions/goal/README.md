@@ -1,11 +1,8 @@
 # simply-goal
 
-A bounded, session-persistent autonomous goal loop adapted from Armin Ronacher's
-Apache-2.0 [`goal.ts`](https://raw.githubusercontent.com/mitsuhiko/agent-stuff/refs/heads/main/extensions/goal.ts).
+Use `/goal` to pursue one objective across turns, with a completion check and a turn limit. The goal persists with the session. For queues or more complex loops, see the GLLA comparison below.
 
-This is the recommended **first option** for long-running work in this setup. It
-keeps the core goal → progress → verify → continue loop while adding a conservative
-turn limit and avoiding the orchestration complexity of GLLA.
+Adapted from Armin Ronacher's Apache-2.0 [`goal.ts`](https://raw.githubusercontent.com/mitsuhiko/agent-stuff/refs/heads/main/extensions/goal.ts).
 
 ## Start a goal
 
@@ -75,7 +72,7 @@ Use `simply-goal` first when:
 - The implementing agent can verify completion directly.
 
 Use third-party
-[`pi-goal-list-loop-audit`](../../docs/third-party-extensions/pi-goal-list-loop-audit.md) when you need
+[`pi-goal-list-loop-audit`](../../docs/use-when-needed-extensions/pi-goal-list-loop-audit.md) when you need
 queues, metrics, durable project-wide loops, decision/consent gates, stall
 recovery, or an isolated independent completion auditor.
 

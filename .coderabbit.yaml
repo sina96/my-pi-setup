@@ -1,0 +1,36 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+reviews:
+  # Review everything except generated files, demo assets, and local drafts.
+  # Keep tests, skill instructions, docs, themes, manifests, and CI in scope.
+  path_filters:
+    - "!assets/**"
+    - "!docs/_drafts/**"
+    - "!**/*.tape"
+    - "!**/node_modules/**"
+    - "!**/coverage/**"
+    - "!**/dist/**"
+    - "!**/.DS_Store"
+    - "!**/.gitkeep"
+    - "!package-lock.json"
+
+  path_instructions:
+    - path: "extensions/**/*.ts"
+      instructions: >-
+        Check compatibility with the Pi versions pinned in package.json. Focus on
+        lifecycle regressions, tool exposure, permission checks, and behavior
+        across reloads or session changes. For tests, flag missing coverage for
+        changed behavior rather than asking for tests of implementation details.
+    - path: "skills/**"
+      instructions: >-
+        Check skill discovery, referenced paths, and whether commands work from
+        the documented working directory. Flag instructions that could write,
+        publish, or send private data without the documented user approval.
+    - path: "docs/**/*.md"
+      instructions: >-
+        Flag broken links, stale commands, and descriptions that conflict with
+        current behavior. Skip subjective copy edits.
+    - path: "package.json"
+      instructions: >-
+        Check dependency and resource-discovery changes here. For dependency
+        changes, check whether package-lock.json was updated; its generated diff
+        is excluded from inline review.

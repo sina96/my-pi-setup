@@ -2,6 +2,7 @@
   "name": "simply-session-insights",
   "version": "0.1.0",
   "private": true,
+  "type": "module",
   "description": "Tabbed local session, usage, and context insights popup for Pi",
   "keywords": ["pi-package", "pi-extension", "sessions", "usage", "cost"],
   "license": "Apache-2.0",

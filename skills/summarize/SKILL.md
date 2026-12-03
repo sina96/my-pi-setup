@@ -9,7 +9,7 @@ compatibility: Requires Node.js, Pi, and uvx. Conversion may download markitdown
 
 Adapted from [mitsuhiko/agent-stuff's summarize skill](https://github.com/mitsuhiko/agent-stuff/tree/d265b8ef32f896d3ef3bc6a45bd7b8e0d02150e0/skills/summarize) under Apache-2.0.
 
-Turn URLs and local documents into Markdown so they can be inspected, quoted, or processed as normal text. The helper uses `uvx --from 'markitdown[pdf]' markitdown` and can optionally run an isolated, tool-free Pi process to summarize the converted document.
+The helper converts a URL or file to Markdown using `uvx --from 'markitdown[pdf]' markitdown`. For a summary, it sends the converted text to a separate Pi process with tools disabled.
 
 ## Important behavior
 

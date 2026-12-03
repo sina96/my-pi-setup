@@ -1,14 +1,14 @@
 # Pi 1.0 upgrade audit
 
+Historical notes. For current compatibility, see the [Pi 1.8 upgrade audit](pi-1.8-upgrade-audit.md).
+
 Audited on 2026-10-01 against the installed Pi 1.0.0 documentation, changelog, declarations, and a separate npm installation of its 1.0.0 packages.
 
 ## Summary
 
-The setup does not need a rewrite. Its extensions load on Pi 1.0 and its existing tests pass. The main work is improving validation and adapting policies, state persistence, and accounting before adopting MCP/codemode.
+The extensions loaded and the tests passed on Pi 1.0. The remaining work was to verify lifecycle and permission behavior before enabling MCP or Codemode. Use Pi's built-ins for both; add MCP servers only when a workflow needs them.
 
-**Recommendation:** compatibility and safety first; opt-in codemode second; add MCP servers only for concrete needs. Reuse Pi's built-ins rather than writing an MCP adapter or JavaScript orchestration extension.
-
-Implementation has started in this checkout. Development dependencies, extension safeguards, lifecycle handling, and validation are updated; personal settings, credentials, and MCP configuration were not changed.
+The audit updated the checkout and its test dependencies without changing personal settings, credentials, or MCP configuration.
 
 ## Current state and verification
 

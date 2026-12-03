@@ -170,7 +170,7 @@ function harness(
   };
 }
 
-test("critical prompts are deny-first, timed, and report Herdr blocked state", async () => {
+test("critical prompts are deny-first and timed", async () => {
   let choices: unknown;
   let options: unknown;
   const gate = harness(async (_title, receivedChoices, receivedOptions) => {
@@ -185,13 +185,6 @@ test("critical prompts are deny-first, timed, and report Herdr blocked state", a
   assert.deepEqual(choices, ["Deny", "Allow once"]);
   assert.deepEqual(options, { timeout: 15_000 });
   assert.equal(result.block, true);
-  assert.deepEqual(
-    gate.emitted.map((entry) => entry[1]),
-    [
-      { active: true, label: "Waiting for critical permission approval" },
-      { active: false },
-    ],
-  );
 });
 
 test("dangerous exact-command approvals bypass repeats but not changed commands", async () => {
@@ -211,7 +204,7 @@ test("dangerous exact-command approvals bypass repeats but not changed commands"
   assert.equal(prompts, 2);
 });
 
-test("serializes concurrent prompts and balances Herdr blocked events", async () => {
+test("serializes concurrent prompts", async () => {
   const resolvers: ((value: string) => void)[] = [];
   const gate = harness(
     () =>
@@ -229,17 +222,12 @@ test("serializes concurrent prompts and balances Herdr blocked events", async ()
   );
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(resolvers.length, 1);
-  assert.equal(gate.emitted.length, 1);
 
   resolvers[0]!("Deny");
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(resolvers.length, 2);
   resolvers[1]!("Deny");
   await Promise.all([first, second]);
-  assert.deepEqual(
-    gate.emitted.map((entry) => (entry[1] as { active: boolean }).active),
-    [true, false, true, false],
-  );
 });
 
 test("headless command and sensitive-path access fail closed", async () => {
@@ -281,18 +269,11 @@ test("unknown or mutating MCP calls require approval, including headless denial"
   ), undefined);
 });
 
-test("simply_grep hidden searches prompt and preserve Herdr state lifecycle", async () => {
+test("simply_grep hidden searches prompt", async () => {
   const gate = harness(async () => "Deny");
   const result = await gate.call(
     { toolName: "simply_grep", input: { pattern: "secret", hidden: true } },
     gate.ctx,
   );
   assert.equal(result.block, true);
-  assert.deepEqual(
-    gate.emitted.map((entry) => entry[1]),
-    [
-      { active: true, label: "Waiting for risky permission approval" },
-      { active: false },
-    ],
-  );
 });

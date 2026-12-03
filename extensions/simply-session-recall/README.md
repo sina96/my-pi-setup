@@ -1,8 +1,6 @@
 # simply-session-recall
 
-On-demand recall for prior Pi sessions, designed to compose with this setup's
-[`simply-file-search`](../simply-file-search/README.md) tools rather than adding
-another session-search implementation.
+Ask a focused question about a past Pi session. Use [`simply-file-search`](../simply-file-search/README.md) to find the session before querying it.
 
 ## How it works
 
@@ -18,10 +16,7 @@ sessions directory and uses the active model to summarize the selected
 conversation. It omits no message types itself, but bounds very large
 transcripts by retaining their beginning and end and marking the omission.
 
-There is no background index, vector database, or duplicate ripgrep fallback.
-`simply-file-search` owns discovery and literal content search. Keep that
-extension enabled for the intended workflow; Pi's built-in search tools remain
-an acceptable fallback when it is unavailable.
+Session recall keeps no background index.
 
 ## Example
 

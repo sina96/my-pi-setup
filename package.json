@@ -6,9 +6,9 @@
     "node": ">=24"
   },
   "scripts": {
-    "test": "tsx --test extensions/*/test.ts extensions/*/test/*.test.ts",
+    "test": "tsx --test extensions/*/test.ts extensions/*/test/*.test.ts skills/*/test.mjs",
     "typecheck": "tsc --noEmit",
-    "check": "npm run test && npm run typecheck && git diff --check \"${GITHUB_BASE_SHA:-HEAD^}\" HEAD"
+    "check": "npm run test && npm run typecheck && git diff --check \"${GITHUB_BASE_SHA:-HEAD^}\""
   },
   "keywords": [
     "pi-package"
@@ -38,9 +38,9 @@
     ]
   },
   "devDependencies": {
-    "@earendil-works/pi-ai": "1.0.0",
-    "@earendil-works/pi-coding-agent": "1.0.0",
-    "@earendil-works/pi-tui": "1.0.0",
+    "@earendil-works/pi-ai": "1.8.0",
+    "@earendil-works/pi-coding-agent": "1.8.0",
+    "@earendil-works/pi-tui": "1.8.0",
     "@types/node": "24.19.0",
     "tsx": "^4.23.12",
     "typebox": "1.3.10",

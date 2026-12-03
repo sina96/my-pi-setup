@@ -1,8 +1,6 @@
 # Token Optimizer
 
-Session-scoped token controls for Pi. Everything starts **off** in each fresh
-session; `/tokens` opens a compact popup for enabling only what the current task
-needs.
+Use `/tokens` to trim output, limit coding extras, or filter shell output for the current Pi session. Each control starts off.
 
 ## Controls
 

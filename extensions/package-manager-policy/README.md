@@ -1,11 +1,8 @@
 # simply-package-manager-policy
 
-A project-aware package-manager policy for Pi. It defaults new or uncommitted
-workflows to **pnpm** for Node and **uv** for Python, while preserving package
-managers already established by project metadata and lockfiles.
+Use the package manager a project declares in its metadata or lockfile. With no established manager, this extension defaults to **pnpm** for Node and **uv** for Python.
 
-The design is independently implemented and takes conceptual inspiration from
-Mitsuhiko's MIT-licensed
+Inspired by Mitsuhiko's MIT-licensed
 [`uv.ts`](https://github.com/mitsuhiko/agent-stuff/blob/d265b8ef32f896d3ef3bc6a45bd7b8e0d02150e0/extensions/uv.ts).
 Unlike that extension, it does not override Pi's Bash tool, prepend command
 shims to `PATH`, or redirect every Python invocation through `uv run`.

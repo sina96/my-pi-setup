@@ -1,12 +1,9 @@
 # simply-theme-picker
 
-A fuzzy, live-preview theme picker for Pi. Inspired by the MIT-licensed
+`/theme` filters Pi themes and previews them before you save a choice. Inspired by the MIT-licensed
 [`ldelossa/pi-theme-picker`](https://github.com/ldelossa/pi-theme-picker).
 
-This extension does not bundle themes. It uses Pi's theme registry, so it sees
-built-in themes plus valid global, project-local, CLI, settings, and
-package-provided themes. When the complete `my-pi-setup` package is installed,
-the repository themes are registered by its root package manifest.
+The picker shows any theme Pi has loaded. The root `my-pi-setup` package registers this repository's themes.
 
 ## Usage
 
@@ -54,7 +51,7 @@ Without `pi-startup`, the header preference has no effect. `/settings` and CLI
 palette choices do not change this preference. Canceling the picker changes
 neither colors nor header settings.
 
-## Why this version is safe to add back
+## Preview and save behavior
 
 The previous local theme picker was coupled to custom theme files that could fail
 Pi startup when a configured theme was missing or invalid. This version:

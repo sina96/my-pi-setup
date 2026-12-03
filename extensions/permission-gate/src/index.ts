@@ -396,10 +396,6 @@ export default function permissionGate(pi: ExtensionAPI) {
             "Deny",
           ];
 
-    pi.events.emit("herdr:blocked", {
-      active: true,
-      label: `Waiting for ${highest} permission approval`,
-    });
     try {
       const title =
         ctx.mode === "tui"
@@ -411,7 +407,6 @@ export default function permissionGate(pi: ExtensionAPI) {
         return "session";
       return "deny";
     } finally {
-      pi.events.emit("herdr:blocked", { active: false });
       release();
     }
   }

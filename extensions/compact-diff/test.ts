@@ -3,6 +3,7 @@ import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import test from "node:test";
+import { fakeRex, setTestEnv } from "../_shared/test-fixtures.ts";
 import extension from "./src/index.ts";
 import {
   availableFileActions,
@@ -164,26 +165,18 @@ test("opens the action palette and drafts current-hunk analysis", async () => {
   assert.match((palette.outcome as any).text, /^@@ -1,2/);
 });
 
-test("capability discovery hides pane actions outside Herdr", () => {
-  const previous = {
-    herdr: process.env.HERDR_ENV,
-    pane: process.env.HERDR_PANE_ID,
-  };
-  delete process.env.HERDR_ENV;
-  delete process.env.HERDR_PANE_ID;
+test("capability discovery hides pane actions outside supported terminals", () => {
+  const restore = setTestEnv({ REX_SESSION: undefined, REX_BLOCK: undefined, TMUX: undefined, TMUX_PANE: undefined, PI_TERMINAL_BACKEND: undefined });
   try {
     const capabilities = discoverFileActionCapabilities();
     assert.equal(capabilities.terminalEditor, undefined);
     assert.equal(capabilities.viewer, undefined);
   } finally {
-    if (previous.herdr == null) delete process.env.HERDR_ENV;
-    else process.env.HERDR_ENV = previous.herdr;
-    if (previous.pane == null) delete process.env.HERDR_PANE_ID;
-    else process.env.HERDR_PANE_ID = previous.pane;
+    restore();
   }
 });
 
-test("hides pane actions when Herdr capabilities are unavailable", async () => {
+test("hides pane actions when Rex capabilities are unavailable", async () => {
   const capabilities: FileActionCapabilities = {
     editor: { kind: "vscode", path: "/fake/code", label: "VS Code" },
   };
@@ -213,33 +206,24 @@ test("falls back from Zed to a VS Code-compatible editor", () => {
   });
 });
 
-test("launches Neovim in a Herdr pane with argument-safe file targeting", async () => {
+function useRex(path: string) {
+  return setTestEnv({ PATH: path, REX_SESSION: "1", REX_BLOCK: "w1:p2", PI_TERMINAL_BACKEND: "rex", TMUX: undefined, TMUX_PANE: undefined });
+}
+
+test("launches Neovim in a Rex pane with argument-safe file targeting", async () => {
   const directory = await mkdtemp(join(tmpdir(), "compact-diff-nvim-bin-"));
   const fakeNvim = join(directory, "nvim");
   await writeFile(fakeNvim, "#!/bin/sh\nexit 0\n", "utf8");
   await chmod(fakeNvim, 0o755);
-  const previousHerdr = process.env.HERDR_ENV;
-  const previousPane = process.env.HERDR_PANE_ID;
-  const previousPath = process.env.PATH;
-  process.env.HERDR_ENV = "1";
-  process.env.HERDR_PANE_ID = "w1:p2";
-  process.env.PATH = `${directory}${delimiter}${previousPath ?? ""}`;
+  fakeRex(directory);
+  const restore = useRex(directory + delimiter + (process.env.PATH ?? ""));
   const calls: Array<{ command: string; args: string[] }> = [];
   try {
     const message = await performFileAction(
       {
         exec: async (command: string, args: string[]) => {
           calls.push({ command, args });
-          if (args[0] === "pane" && args[1] === "split") {
-            return {
-              code: 0,
-              stdout: JSON.stringify({
-                result: { pane: { pane_id: "w1:p3" } },
-              }),
-              stderr: "",
-            };
-          }
-          return { code: 0, stdout: "", stderr: "" };
+          return { code: 0, stdout: '{"block_ids":["viewer"]}', stderr: "" };
         },
       } as never,
       process.cwd(),
@@ -250,24 +234,12 @@ test("launches Neovim in a Herdr pane with argument-safe file targeting", async 
         line: 24,
       },
     );
-    assert.match(message, /README\.md:24 in nvim/);
-    assert.deepEqual(calls[0]?.args.slice(0, 5), [
-      "pane",
-      "split",
-      "w1:p2",
-      "--direction",
-      "right",
-    ]);
-    assert.equal(calls[1]?.args[0], "pane");
-    assert.equal(calls[1]?.args[1], "run");
-    assert.match(calls[1]?.args[3] ?? "", /nvim.*\+24.*README\.md/);
+    assert.match(message, /Opened README\.md in a terminal pane/);
+    assert.equal(calls.length, 1);
+    assert.deepEqual(calls[0]?.args.slice(0, 5), ["--autostart=false", "split", "-b", "w1:p2", "--split=right"]);
+    assert.deepEqual(calls[0]?.args.slice(-4), [fakeNvim, "+24", "--", `${process.cwd()}/README.md`]);
   } finally {
-    if (previousHerdr == null) delete process.env.HERDR_ENV;
-    else process.env.HERDR_ENV = previousHerdr;
-    if (previousPane == null) delete process.env.HERDR_PANE_ID;
-    else process.env.HERDR_PANE_ID = previousPane;
-    if (previousPath == null) delete process.env.PATH;
-    else process.env.PATH = previousPath;
+    restore();
     await rm(directory, { recursive: true, force: true });
   }
 });
@@ -277,30 +249,15 @@ test("uses the Vim fallback when Neovim is unavailable", async () => {
   const fakeVim = join(directory, "vim");
   await writeFile(fakeVim, "#!/bin/sh\nexit 0\n", "utf8");
   await chmod(fakeVim, 0o755);
-  const previous = {
-    path: process.env.PATH,
-    herdr: process.env.HERDR_ENV,
-    pane: process.env.HERDR_PANE_ID,
-  };
-  process.env.PATH = directory;
-  process.env.HERDR_ENV = "1";
-  process.env.HERDR_PANE_ID = "w1:p2";
+  fakeRex(directory);
+  const restore = useRex(directory);
   const calls: Array<{ command: string; args: string[] }> = [];
   try {
     const message = await performFileAction(
       {
         exec: async (command: string, args: string[]) => {
           calls.push({ command, args });
-          if (args[0] === "pane" && args[1] === "split") {
-            return {
-              code: 0,
-              stdout: JSON.stringify({
-                result: { pane: { pane_id: "w1:p3" } },
-              }),
-              stderr: "",
-            };
-          }
-          return { code: 0, stdout: "", stderr: "" };
+          return { code: 0, stdout: '{"block_ids":["viewer"]}', stderr: "" };
         },
       } as never,
       process.cwd(),
@@ -311,48 +268,28 @@ test("uses the Vim fallback when Neovim is unavailable", async () => {
         line: 24,
       },
     );
-    assert.match(message, /in vim$/);
-    assert.match(calls[1]?.args[3] ?? "", /vim.*\+24.*README\.md/);
+    assert.match(message, /Opened README\.md/);
+    assert.deepEqual(calls[0]?.args.slice(-4), [fakeVim, "+24", "--", `${process.cwd()}/README.md`]);
   } finally {
-    if (previous.path == null) delete process.env.PATH;
-    else process.env.PATH = previous.path;
-    if (previous.herdr == null) delete process.env.HERDR_ENV;
-    else process.env.HERDR_ENV = previous.herdr;
-    if (previous.pane == null) delete process.env.HERDR_PANE_ID;
-    else process.env.HERDR_PANE_ID = previous.pane;
+    restore();
     await rm(directory, { recursive: true, force: true });
   }
 });
 
-test("falls back from bat to cat in a Herdr pane", async () => {
+test("falls back from bat to cat in a Rex pane", async () => {
   const directory = await mkdtemp(join(tmpdir(), "compact-diff-bin-"));
   const fakeCat = join(directory, "cat");
   await writeFile(fakeCat, "#!/bin/sh\nexit 0\n", "utf8");
   await chmod(fakeCat, 0o755);
-  const previous = {
-    path: process.env.PATH,
-    herdr: process.env.HERDR_ENV,
-    pane: process.env.HERDR_PANE_ID,
-  };
-  process.env.PATH = directory;
-  process.env.HERDR_ENV = "1";
-  process.env.HERDR_PANE_ID = "w1:p2";
+  fakeRex(directory);
+  const restore = useRex(directory);
   const calls: Array<{ command: string; args: string[] }> = [];
   try {
     const message = await performFileAction(
       {
         exec: async (command: string, args: string[]) => {
           calls.push({ command, args });
-          if (args[0] === "pane" && args[1] === "split") {
-            return {
-              code: 0,
-              stdout: JSON.stringify({
-                result: { pane: { pane_id: "w1:p3" } },
-              }),
-              stderr: "",
-            };
-          }
-          return { code: 0, stdout: "", stderr: "" };
+          return { code: 0, stdout: '{"block_ids":["viewer"]}', stderr: "" };
         },
       } as never,
       process.cwd(),
@@ -363,15 +300,11 @@ test("falls back from bat to cat in a Herdr pane", async () => {
         line: 24,
       },
     );
-    assert.match(message, /in cat$/);
-    assert.match(calls[1]?.args[3] ?? "", /cat.*README\.md/);
+    assert.match(message, /Opened README\.md/);
+    assert.deepEqual(calls[0]?.args.slice(-3), [fakeCat, "--", `${process.cwd()}/README.md`]);
+    assert.ok(calls[0]?.args.includes("--keep-open"));
   } finally {
-    if (previous.path == null) delete process.env.PATH;
-    else process.env.PATH = previous.path;
-    if (previous.herdr == null) delete process.env.HERDR_ENV;
-    else process.env.HERDR_ENV = previous.herdr;
-    if (previous.pane == null) delete process.env.HERDR_PANE_ID;
-    else process.env.HERDR_PANE_ID = previous.pane;
+    restore();
     await rm(directory, { recursive: true, force: true });
   }
 });

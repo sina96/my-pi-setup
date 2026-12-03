@@ -3,6 +3,7 @@ import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { fakeRex } from "../_shared/test-fixtures.ts";
 import extension from "./src/index.ts";
 import {
   availableFileActions,
@@ -75,26 +76,26 @@ test("renders the browser and closes with a normal-mode q", async () => {
   assert.equal(outcome?.action, "close");
 });
 
-test("capability discovery hides pane actions outside Herdr", () => {
+test("capability discovery hides pane actions outside Rex", () => {
   const previous = {
-    herdr: process.env.HERDR_ENV,
-    pane: process.env.HERDR_PANE_ID,
+    session: process.env.REX_SESSION,
+    pane: process.env.REX_BLOCK,
   };
-  delete process.env.HERDR_ENV;
-  delete process.env.HERDR_PANE_ID;
+  delete process.env.REX_SESSION;
+  delete process.env.REX_BLOCK;
   try {
     const capabilities = discoverFileActionCapabilities();
     assert.equal(capabilities.terminalEditor, undefined);
     assert.equal(capabilities.viewer, undefined);
   } finally {
-    if (previous.herdr == null) delete process.env.HERDR_ENV;
-    else process.env.HERDR_ENV = previous.herdr;
-    if (previous.pane == null) delete process.env.HERDR_PANE_ID;
-    else process.env.HERDR_PANE_ID = previous.pane;
+    if (previous.session == null) delete process.env.REX_SESSION;
+    else process.env.REX_SESSION = previous.session;
+    if (previous.pane == null) delete process.env.REX_BLOCK;
+    else process.env.REX_BLOCK = previous.pane;
   }
 });
 
-test("hides Herdr and editor actions when capabilities are unavailable", () => {
+test("hides Rex and editor actions when capabilities are unavailable", () => {
   const capabilities: FileActionCapabilities = {};
   assert.deepEqual(
     availableFileActions(capabilities).map((action) => action.key),
@@ -131,51 +132,38 @@ test("falls back from Zed to a VS Code-compatible editor", () => {
   });
 });
 
-test("falls back from bat to cat in a Herdr pane", async () => {
+test("falls back from bat to cat in a Rex pane", async () => {
   const directory = await mkdtemp(join(tmpdir(), "file-manager-bin-"));
   const fakeCat = join(directory, "cat");
   await writeFile(fakeCat, "#!/bin/sh\nexit 0\n", "utf8");
   await chmod(fakeCat, 0o755);
-  const previous = { path: process.env.PATH, herdr: process.env.HERDR_ENV };
+  fakeRex(directory);
+  const previous = { path: process.env.PATH, session: process.env.REX_SESSION, pane: process.env.REX_BLOCK };
   process.env.PATH = directory;
-  process.env.HERDR_ENV = "1";
+  process.env.REX_SESSION = "1";
+  process.env.REX_BLOCK = "w1:p2";
   const calls: Array<{ command: string; args: string[] }> = [];
   try {
     await performAction(
       {
         exec: async (command: string, args: string[]) => {
           calls.push({ command, args });
-          if (args[0] === "pane" && args[1] === "current") {
-            return {
-              code: 0,
-              stdout: JSON.stringify({
-                result: { pane: { pane_id: "w1:p2" } },
-              }),
-              stderr: "",
-            };
-          }
-          if (args[0] === "pane" && args[1] === "split") {
-            return {
-              code: 0,
-              stdout: JSON.stringify({
-                result: { pane: { pane_id: "w1:p3" } },
-              }),
-              stderr: "",
-            };
-          }
-          return { code: 0, stdout: "", stderr: "" };
+          return { code: 0, stdout: '{"block_ids":["viewer"]}', stderr: "" };
         },
       } as never,
       { cwd: process.cwd(), ui: { notify() {} } } as never,
       "bat",
       { path: "README.md", line: 24, column: 1 },
     );
-    assert.match(calls[2]?.args[3] ?? "", /cat.*README\.md/);
+    assert.equal(calls.length, 1);
+    assert.deepEqual(calls[0]?.args.slice(-3), [fakeCat, "--", `${process.cwd()}/README.md`]);
   } finally {
     if (previous.path == null) delete process.env.PATH;
     else process.env.PATH = previous.path;
-    if (previous.herdr == null) delete process.env.HERDR_ENV;
-    else process.env.HERDR_ENV = previous.herdr;
+    if (previous.session == null) delete process.env.REX_SESSION;
+    else process.env.REX_SESSION = previous.session;
+    if (previous.pane == null) delete process.env.REX_BLOCK;
+    else process.env.REX_BLOCK = previous.pane;
     await rm(directory, { recursive: true, force: true });
   }
 });

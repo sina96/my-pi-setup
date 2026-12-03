@@ -1,7 +1,9 @@
 import { constants, accessSync } from "node:fs";
-import { delimiter, dirname, join, relative, resolve, sep } from "node:path";
+import { dirname, join, relative, resolve, sep } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import type { DiffLine } from "./parser.ts";
+
+import { commandPath, openFilePane, shellQuote, terminalContext } from "../../_shared/terminal.ts";
 
 export type FileAction = "zed" | "nvim" | "bat" | "reveal" | "copy";
 
@@ -18,12 +20,6 @@ function executable(path: string): boolean {
   } catch {
     return false;
   }
-}
-
-function commandPath(name: string): string | undefined {
-  return process.env.PATH?.split(delimiter)
-    .map((directory) => join(directory, name))
-    .find(executable);
 }
 
 export type EditorCommand = {
@@ -89,16 +85,15 @@ export function resolveEditorCommand(
 }
 
 export function discoverFileActionCapabilities(): FileActionCapabilities {
-  const inHerdr =
-    process.env.HERDR_ENV === "1" && Boolean(process.env.HERDR_PANE_ID);
-  const terminalEditor = !inHerdr
+  const hasPane = Boolean(terminalContext());
+  const terminalEditor = !hasPane
     ? undefined
     : commandPath("nvim")
       ? { command: "nvim" as const, label: "Neovim" as const }
       : commandPath("vim")
         ? { command: "vim" as const, label: "Vim" as const }
         : undefined;
-  const viewer = !inHerdr
+  const viewer = !hasPane
     ? undefined
     : commandPath("bat")
       ? ("bat" as const)
@@ -138,23 +133,6 @@ export function availableFileActions(
   ];
 }
 
-function shellQuote(value: string): string {
-  return `'${value.replace(/'/g, `'"'"'`)}'`;
-}
-
-function paneId(stdout: string): string | undefined {
-  try {
-    const parsed = JSON.parse(stdout) as {
-      result?: { pane?: { pane_id?: unknown } };
-    };
-    return typeof parsed.result?.pane?.pane_id === "string"
-      ? parsed.result.pane.pane_id
-      : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
 export function targetForLine(
   root: string,
   line: DiffLine,
@@ -168,66 +146,6 @@ export function targetForLine(
     absolutePath,
     line: line.newLine,
   };
-}
-
-async function openHerdr(
-  pi: ExtensionAPI,
-  root: string,
-  action: "nvim" | "bat",
-  target: FileTarget,
-): Promise<string> {
-  if (process.env.HERDR_ENV !== "1" || !process.env.HERDR_PANE_ID) {
-    throw new Error(`${action} requires Pi to be running inside Herdr`);
-  }
-  const resolvedAction: "nvim" | "vim" | "bat" | "cat" =
-    action === "nvim"
-      ? commandPath("nvim")
-        ? "nvim"
-        : "vim"
-      : commandPath("bat")
-        ? "bat"
-        : "cat";
-  const binary = commandPath(resolvedAction);
-  if (!binary) {
-    throw new Error(
-      action === "bat"
-        ? "Neither bat nor cat was found in PATH"
-        : "Neither nvim nor vim was found in PATH",
-    );
-  }
-  const split = await pi.exec(
-    "herdr",
-    [
-      "pane",
-      "split",
-      process.env.HERDR_PANE_ID,
-      "--direction",
-      "right",
-      "--cwd",
-      root,
-      "--focus",
-    ],
-    { timeout: 5_000 },
-  );
-  const createdPane = paneId(split.stdout);
-  if (split.code !== 0 || !createdPane) {
-    throw new Error(split.stderr.trim() || "Could not create a Herdr pane");
-  }
-
-  const command =
-    resolvedAction === "nvim" || resolvedAction === "vim"
-      ? `${shellQuote(binary)}${target.line ? ` +${target.line}` : ""} -- ${shellQuote(target.absolutePath)}`
-      : resolvedAction === "bat"
-        ? `${shellQuote(binary)} --paging=always${target.line ? ` --highlight-line ${target.line}` : ""} -- ${shellQuote(target.absolutePath)}`
-        : `${shellQuote(binary)} -- ${shellQuote(target.absolutePath)}`;
-  const run = await pi.exec("herdr", ["pane", "run", createdPane, command], {
-    timeout: 5_000,
-  });
-  if (run.code !== 0) {
-    await pi.exec("herdr", ["pane", "close", createdPane], { timeout: 5_000 });
-    throw new Error(run.stderr.trim() || `Could not start ${resolvedAction}`);
-  }
-  return `Opened ${target.path}${target.line ? `:${target.line}` : ""} in ${resolvedAction}`;
 }
 
 export async function performFileAction(
@@ -263,7 +181,8 @@ export async function performFileAction(
   }
 
   if (action === "nvim" || action === "bat") {
-    return openHerdr(pi, root, action, target);
+    await openFilePane(pi, root, action, target.absolutePath, target.line);
+    return `Opened ${target.path} in a terminal pane`;
   }
   if (action === "zed") {
     const editor = resolveEditorCommand();

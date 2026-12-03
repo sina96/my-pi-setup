@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { Check } from "typebox/value";
 import taskListExtension, {
   COMPLETED_HIDE_DELAY_MS,
   compactResultLine,
@@ -45,6 +46,19 @@ async function execute(h: ReturnType<typeof harness>, params: Record<string, unk
 test("task_list stays directly callable rather than being nested in codemode", () => {
   const h = harness();
   assert.equal(h.tools.get("task_list").exposure, "model-only");
+});
+
+test("registered task_list parameters accept only known actions and statuses", () => {
+  const tool = harness().tools.get("task_list");
+  assert.ok(tool);
+  for (const action of ["set", "add", "update", "list", "clear"]) {
+    assert.ok(Check(tool.parameters, { action }), action);
+  }
+  for (const status of ["pending", "in_progress", "completed"]) {
+    assert.ok(Check(tool.parameters, { action: "update", id: 1, status }), status);
+  }
+  assert.equal(Check(tool.parameters, { action: "remove" }), false);
+  assert.equal(Check(tool.parameters, { action: "update", id: 1, status: "done" }), false);
 });
 
 test("set, update, and list maintain one active task", async () => {
@@ -180,7 +194,8 @@ test("completed snapshots hide immediately after their persisted deadline on res
   assert.equal(h.widgets.at(-1)?.[1], undefined);
 });
 
-test("completed lists hide after one minute and /tasks reveals them", async () => {
+test("completed lists hide after one minute and /tasks reveals them", async (t) => {
+  t.mock.method(Date, "now", () => 1_000_000);
   const originalSetTimeout = globalThis.setTimeout;
   let scheduled: (() => void) | undefined;
   globalThis.setTimeout = ((callback: (...args: any[]) => void, delay?: number) => {

@@ -1,6 +1,6 @@
 # simply-ask-user
 
-A small `ask_user` tool for Pi, inspired by:
+`ask_user` asks one question using Pi's built-in `select` or `input` dialog. Inspired by:
 
 - [`edlsh/pi-ask-user`](https://github.com/edlsh/pi-ask-user)
 - [`davis7dotsh/my-pi-setup/extensions/ask-user`](https://github.com/davis7dotsh/my-pi-setup/tree/4a37b7830bda00d4a7e861218f70e70097ddf2e8/extensions/ask-user)
@@ -13,13 +13,8 @@ The agent can ask one focused question with:
 - Optional timeout
 - Structured result details
 - Graceful headless fallback
-- `herdr:blocked` events while waiting
 
-It uses Pi's built-in `select` and `input` dialogs instead of maintaining a large
-custom TUI. There are no runtime dependencies beyond Pi. In this root setup,
-`herdr-blocked-state` forwards the tool's `herdr:blocked` events to Herdr; install
-that reporter alongside an independent ask-user installation when blocked-state
-reporting is wanted.
+Pi reports waiting status to compatible terminals such as Rex.
 
 ## When the upstream package is better
 
