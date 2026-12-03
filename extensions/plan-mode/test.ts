@@ -20,36 +20,49 @@ test("grilling turns cannot be executed as captured plans", async () => {
   const handlers = new Map<string, Function>();
   const commands = new Map<string, { handler: Function }>();
   const notices: string[] = [];
+  const branch: Array<{ type: string; customType: string; data: unknown }> = [];
   planMode({
     registerTool() {},
     on(name: string, handler: Function) { handlers.set(name, handler); },
     registerCommand(name: string, command: { handler: Function }) { commands.set(name, command); },
     registerShortcut() {},
     registerFlag() {},
-    appendEntry() {},
+    appendEntry(customType: string, data: unknown) { branch.push({ type: "custom", customType, data }); },
     events: { emit() {} },
   } as never);
-  const ctx = { hasUI: false, ui: { notify: (message: string) => notices.push(message) } };
+  const ctx = { hasUI: false, ui: { notify: (message: string) => notices.push(message) }, sessionManager: { getBranch: () => branch } };
   const command = (args: string) => commands.get("plan")!.handler(args, ctx);
-  const finish = (text: string, stopReason = "stop") => handlers.get("agent_end")!({
-    messages: [{ role: "assistant", stopReason, content: [{ type: "text", text }] }],
-  }, ctx);
+  const message = (text: string, stopReason = "stop") => ({ role: "assistant", stopReason, content: [{ type: "text", text }] });
+  const finish = (...messages: ReturnType<typeof message>[]) => handlers.get("agent_end")!({ messages }, ctx);
   await command("on");
   assert.match(handlers.get("before_agent_start")!({ systemPrompt: "" }).systemPrompt, /draft-spec.*grilling/s);
-  finish("Should we change the API?\n\n```md\n## Plan\nExample only\n```");
+  const draft = message("## Plan\n1. Change the API");
+  for (const messages of [
+    [message("Should we change the API?\n\n```md\n## Plan\nExample only\n```")],
+    [message("## Plan\n\n## Questions\nWhich clients?")],
+    [draft, message("Partial answer", "aborted")],
+    [draft, message("Request failed", "error")],
+  ]) {
+    finish(...messages);
+    await command("execute");
+    assert.match(notices.at(-1)!, /No captured plan/);
+  }
+  finish(draft);
+  assert.deepEqual(branch.at(-1)?.data, { mode: "plan", plan: draft.content[0]!.text });
+  finish(message("Which clients need backward compatibility?"));
+  assert.deepEqual(branch.at(-1)?.data, { mode: "plan", plan: "" });
+  const invalidated = branch.slice();
+  finish(draft);
+  branch.splice(0, branch.length, ...invalidated);
+  handlers.get("session_start")!({ reason: "reload" }, ctx);
   await command("execute");
   assert.match(notices.at(-1)!, /No captured plan/);
-  finish("## Plan\n1. Change the API", "aborted");
-  await command("execute");
-  assert.match(notices.at(-1)!, /No captured plan/);
-  finish("## Plan\n1. Change the API");
-  finish("Which clients need backward compatibility?");
-  await command("execute");
-  assert.match(notices.at(-1)!, /No captured plan/);
-  finish("Rationale\n\n## Plan\n1. Preserve the old API and validate both versions");
+  finish(message("Rationale\n\n## Plan\n1. Preserve the old API and validate both versions\n\n## Questions\nWhich clients?"));
   await command("execute");
   assert.match(notices.at(-1)!, /Execute mode active/);
-  assert.match(handlers.get("before_agent_start")!({ systemPrompt: "" }).systemPrompt, /<approved_plan>\n## Plan\n1\. Preserve/);
+  const prompt = handlers.get("before_agent_start")!({ systemPrompt: "" }).systemPrompt;
+  assert.match(prompt, /<approved_plan>\n## Plan\n1\. Preserve/);
+  assert.doesNotMatch(prompt, /## Questions/);
 });
 
 test("allows read-only Git inspection and rejects write-capable output options", () => {

@@ -16,7 +16,7 @@ sessions directory and uses the active model to summarize the selected
 conversation. It omits no message types itself, but bounds very large
 transcripts by retaining their beginning and end and marking the omission.
 
-Discovery uses `simply-file-search` or Pi's built-in search tools. Session recall keeps no background index.
+Session recall keeps no background index.
 
 ## Example
 

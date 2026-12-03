@@ -1,9 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { createCodemodeExtension, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { visibleWidth } from "@earendil-works/pi-tui";
 import { Check } from "typebox/value";
-import { stubRexOnPath } from "../_shared/test-fixtures.ts";
+import { setTestEnv, stubRexOnPath } from "../_shared/test-fixtures.ts";
 import extension from "./src/index.ts";
 import { __test as manager, getManager, resolveTrust } from "./src/manager.ts";
 import { popupInputAction, renderSubagentsPopup } from "./src/popup.ts";
@@ -84,12 +88,7 @@ test("renders and navigates the subagent popup", () => {
 });
 
 test("does not register commands or tools outside a supported terminal", () => {
-  const previous = {
-    session: process.env.REX_SESSION,
-    pane: process.env.REX_BLOCK,
-  };
-  delete process.env.REX_SESSION;
-  delete process.env.REX_BLOCK;
+  const restore = setTestEnv({ REX_SESSION: undefined, REX_BLOCK: undefined, TMUX: undefined, TMUX_PANE: undefined });
   const commands: string[] = [];
   const tools: string[] = [];
   try {
@@ -100,20 +99,12 @@ test("does not register commands or tools outside a supported terminal", () => {
     assert.deepEqual(commands, []);
     assert.deepEqual(tools, []);
   } finally {
-    if (previous.session == null) delete process.env.REX_SESSION;
-    else process.env.REX_SESSION = previous.session;
-    if (previous.pane == null) delete process.env.REX_BLOCK;
-    else process.env.REX_BLOCK = previous.pane;
+    restore();
   }
 });
 
 test("keeps controls direct and exposes metadata-only Codemode status when enabled", async () => {
-  const previous = {
-    session: process.env.REX_SESSION,
-    pane: process.env.REX_BLOCK,
-  };
-  process.env.REX_SESSION = "1";
-  process.env.REX_BLOCK = "w1:p1";
+  const restore = setTestEnv({ REX_SESSION: "1", REX_BLOCK: "w1:p1", PI_TERMINAL_BACKEND: "rex" });
   const handlers = new Map<string, Function[]>();
   const tools = new Map<string, ToolDefinition>();
   const commands = new Map<string, { handler: Function }>();
@@ -202,9 +193,72 @@ test("keeps controls direct and exposes metadata-only Codemode status when enabl
   } finally {
     for (const handler of handlers.get("session_shutdown") ?? [])
       await handler({ reason: "quit" }, ctx);
-    if (previous.session == null) delete process.env.REX_SESSION;
-    else process.env.REX_SESSION = previous.session;
-    if (previous.pane == null) delete process.env.REX_BLOCK;
-    else process.env.REX_BLOCK = previous.pane;
+    restore();
   }
+});
+
+test("recovers ambiguous launches across reload without leaking results into a new session", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "pi-subagent-test-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  t.after(setTestEnv({ PI_CODING_AGENT_DIR: dir, REX_SESSION: "1", REX_BLOCK: "parent", PI_TERMINAL_BACKEND: "rex" }));
+  function mount(session: string, ambiguous: boolean) {
+    const handlers = new Map<string, Function>();
+    const commands = new Map<string, { handler: Function }>();
+    const messages: unknown[] = [];
+    const ctx = {
+      hasUI: false, isIdle: () => true,
+      ui: { setStatus() {}, setWidget() {}, notify() {} },
+      sessionManager: { getSessionId: () => session },
+    };
+    let active = ["read", "subagent_list"];
+    extension({
+      registerTool() {}, registerMessageRenderer() {},
+      registerCommand: (name: string, command: { handler: Function }) => commands.set(name, command),
+      on: (name: string, handler: Function) => handlers.set(name, handler),
+      getActiveTools: () => active,
+      setActiveTools: (names: string[]) => { active = names; },
+      sendMessage: (message: unknown) => messages.push(message),
+      exec: async (_cmd: string, args: string[]) => ({ code: 0, stderr: "",
+        stdout: args.includes("ls") ? '{"blocks":[{"block_id":"parent"}]}' : ambiguous ? "{}" : '{"block_ids":["child"]}',
+      }),
+    } as never);
+    return {
+      emit: (name: string, reason?: string) => handlers.get(name)!({ reason }, ctx),
+      enable: () => commands.get("subagents")!.handler("on", ctx),
+      active: () => active, messages,
+    };
+  }
+  const first = mount("first", true);
+  await first.emit("session_start", "startup");
+  await first.enable();
+  const options = { ...fixtureRun(), cwd: dir, trusted: false, extensionPath: "child.ts", parentSessionId: "first" };
+  const manager = getManager();
+  t.after(() => { manager.reset(); manager.detach(); });
+  const [run, late] = await Promise.all(Array.from({ length: 4 }, () => manager.spawn(options)));
+  assert.ok(run && late);
+  assert.equal(run.paneId, undefined);
+  await assert.rejects(manager.spawn(options), /4 subagents/);
+  await first.emit("session_shutdown", "reload");
+  const reloaded = mount("first", false);
+  await reloaded.emit("session_start", "reload");
+  assert.ok(reloaded.active().includes("subagent_list"));
+  assert.equal(manager.get(run.id)?.status, "running");
+  const publish = (run: SubagentRun, output: string) => writeFile(run.resultPath, JSON.stringify({ status: "completed", output, finishedAt: Date.now() }));
+  await publish(run, "result across reload");
+  for (let i = 0; i < 80 && !reloaded.messages.length; i++) await delay(50);
+  await reloaded.emit("agent_settled");
+  await reloaded.emit("agent_settled");
+  assert.equal(first.messages.length, 0);
+  assert.equal(reloaded.messages.length, 1);
+  assert.match(JSON.stringify(reloaded.messages), /result across reload/);
+  assert.equal((await manager.spawn(options)).paneId, "child");
+
+  await reloaded.emit("session_shutdown", "new");
+  const next = mount("next", false);
+  await next.emit("session_start", "new");
+  await publish(late, "late result from old session");
+  await next.emit("agent_settled");
+  assert.deepEqual(next.active(), ["read"]);
+  assert.deepEqual(next.messages, []);
+  assert.deepEqual(manager.list(), []);
 });

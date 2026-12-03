@@ -71,20 +71,26 @@ function isMissing(error: unknown): boolean {
   );
 }
 
-export function defaultContextRoot(): string {
+export function defaultContextRoot(name = "pi-btw"): string {
   const uid = currentUid();
   return join(
     tmpdir(),
-    uid === undefined ? "pi-btw" : `pi-btw-${uid}`,
+    uid === undefined ? name : `${name}-${uid}`,
   );
 }
 
 export class ContextStore {
   readonly root: string;
   private canonicalRoot: string | undefined;
+  private readonly legacy?: ContextStore;
 
-  constructor(root = defaultContextRoot()) {
-    this.root = resolve(root);
+  constructor(root?: string) {
+    this.root = resolve(root ?? defaultContextRoot());
+    if (root === undefined) this.legacy = new ContextStore(defaultContextRoot("pi-herdr-btw"));
+  }
+
+  async hasLegacyRoot(): Promise<boolean> {
+    return !!(await this.legacy?.ensureRoot(false).catch(() => undefined));
   }
 
   async create(payload: BtwPayload): Promise<string> {
@@ -125,7 +131,14 @@ export class ContextStore {
 
   /** List payload paths for every launch directory currently in the private root. */
   async listLaunchPayloadPaths(): Promise<string[]> {
-    const root = await this.ensureRoot();
+    const roots = await Promise.allSettled([
+      this.ensureRoot(false).then((root) => this.listRoot(root)),
+      this.legacy?.ensureRoot(false).then((root) => this.listRoot(root)),
+    ]);
+    return roots.flatMap((result) => result.status === "fulfilled" ? result.value ?? [] : []);
+  }
+
+  private async listRoot(root: string): Promise<string[]> {
     const entries = await readdir(root, { withFileTypes: true });
     return entries
       .filter(
@@ -201,11 +214,11 @@ export class ContextStore {
     );
   }
 
-  private async ensureRoot(): Promise<string> {
+  private async ensureRoot(create = true): Promise<string> {
     if (this.canonicalRoot) return this.canonicalRoot;
 
     try {
-      await mkdir(this.root, { mode: 0o700 });
+      if (create) await mkdir(this.root, { mode: 0o700 });
     } catch (error) {
       if (
         !error ||
@@ -296,8 +309,7 @@ export class ContextStore {
     }
 
     const canonicalPath = await realpath(candidate);
-    const root = await this.ensureRoot();
-    if (!isInside(root, canonicalPath)) {
+    if (!isInside(launchDir, canonicalPath)) {
       throw new Error(
         `Refusing /btw context payload outside the private root: ${payloadPath}`,
       );
@@ -309,9 +321,13 @@ export class ContextStore {
     payloadPath: string,
     allowMissing: boolean,
   ): Promise<string | undefined> {
-    const root = await this.ensureRoot();
     const absolutePayload = resolve(payloadPath);
     const launchDir = dirname(absolutePayload);
+    // Recover only from the known previous private root, not an arbitrary
+    // directory named in a mailbox or passed by a child.
+    const legacy = this.legacy && basename(dirname(launchDir)) === basename(this.legacy.root)
+      ? this.legacy : undefined;
+    const root = legacy ? await legacy.ensureRoot(false) : await this.ensureRoot();
     if (
       basename(absolutePayload) !== PAYLOAD_FILE ||
       !basename(launchDir).startsWith(LAUNCH_PREFIX)

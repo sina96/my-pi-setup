@@ -3,7 +3,7 @@ import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import test from "node:test";
-import { fakeRex } from "../_shared/test-fixtures.ts";
+import { fakeRex, setTestEnv } from "../_shared/test-fixtures.ts";
 import extension from "./src/index.ts";
 import {
   availableFileActions,
@@ -165,22 +165,14 @@ test("opens the action palette and drafts current-hunk analysis", async () => {
   assert.match((palette.outcome as any).text, /^@@ -1,2/);
 });
 
-test("capability discovery hides pane actions outside Rex", () => {
-  const previous = {
-    session: process.env.REX_SESSION,
-    pane: process.env.REX_BLOCK,
-  };
-  delete process.env.REX_SESSION;
-  delete process.env.REX_BLOCK;
+test("capability discovery hides pane actions outside supported terminals", () => {
+  const restore = setTestEnv({ REX_SESSION: undefined, REX_BLOCK: undefined, TMUX: undefined, TMUX_PANE: undefined, PI_TERMINAL_BACKEND: undefined });
   try {
     const capabilities = discoverFileActionCapabilities();
     assert.equal(capabilities.terminalEditor, undefined);
     assert.equal(capabilities.viewer, undefined);
   } finally {
-    if (previous.session == null) delete process.env.REX_SESSION;
-    else process.env.REX_SESSION = previous.session;
-    if (previous.pane == null) delete process.env.REX_BLOCK;
-    else process.env.REX_BLOCK = previous.pane;
+    restore();
   }
 });
 
@@ -214,18 +206,17 @@ test("falls back from Zed to a VS Code-compatible editor", () => {
   });
 });
 
+function useRex(path: string) {
+  return setTestEnv({ PATH: path, REX_SESSION: "1", REX_BLOCK: "w1:p2", PI_TERMINAL_BACKEND: "rex", TMUX: undefined, TMUX_PANE: undefined });
+}
+
 test("launches Neovim in a Rex pane with argument-safe file targeting", async () => {
   const directory = await mkdtemp(join(tmpdir(), "compact-diff-nvim-bin-"));
   const fakeNvim = join(directory, "nvim");
   await writeFile(fakeNvim, "#!/bin/sh\nexit 0\n", "utf8");
   await chmod(fakeNvim, 0o755);
   fakeRex(directory);
-  const previousRex = process.env.REX_SESSION;
-  const previousPane = process.env.REX_BLOCK;
-  const previousPath = process.env.PATH;
-  process.env.REX_SESSION = "1";
-  process.env.REX_BLOCK = "w1:p2";
-  process.env.PATH = `${directory}${delimiter}${previousPath ?? ""}`;
+  const restore = useRex(directory + delimiter + (process.env.PATH ?? ""));
   const calls: Array<{ command: string; args: string[] }> = [];
   try {
     const message = await performFileAction(
@@ -248,12 +239,7 @@ test("launches Neovim in a Rex pane with argument-safe file targeting", async ()
     assert.deepEqual(calls[0]?.args.slice(0, 5), ["--autostart=false", "split", "-b", "w1:p2", "--split=right"]);
     assert.deepEqual(calls[0]?.args.slice(-4), [fakeNvim, "+24", "--", `${process.cwd()}/README.md`]);
   } finally {
-    if (previousRex == null) delete process.env.REX_SESSION;
-    else process.env.REX_SESSION = previousRex;
-    if (previousPane == null) delete process.env.REX_BLOCK;
-    else process.env.REX_BLOCK = previousPane;
-    if (previousPath == null) delete process.env.PATH;
-    else process.env.PATH = previousPath;
+    restore();
     await rm(directory, { recursive: true, force: true });
   }
 });
@@ -264,14 +250,7 @@ test("uses the Vim fallback when Neovim is unavailable", async () => {
   await writeFile(fakeVim, "#!/bin/sh\nexit 0\n", "utf8");
   await chmod(fakeVim, 0o755);
   fakeRex(directory);
-  const previous = {
-    path: process.env.PATH,
-    session: process.env.REX_SESSION,
-    pane: process.env.REX_BLOCK,
-  };
-  process.env.PATH = directory;
-  process.env.REX_SESSION = "1";
-  process.env.REX_BLOCK = "w1:p2";
+  const restore = useRex(directory);
   const calls: Array<{ command: string; args: string[] }> = [];
   try {
     const message = await performFileAction(
@@ -292,12 +271,7 @@ test("uses the Vim fallback when Neovim is unavailable", async () => {
     assert.match(message, /Opened README\.md/);
     assert.deepEqual(calls[0]?.args.slice(-4), [fakeVim, "+24", "--", `${process.cwd()}/README.md`]);
   } finally {
-    if (previous.path == null) delete process.env.PATH;
-    else process.env.PATH = previous.path;
-    if (previous.session == null) delete process.env.REX_SESSION;
-    else process.env.REX_SESSION = previous.session;
-    if (previous.pane == null) delete process.env.REX_BLOCK;
-    else process.env.REX_BLOCK = previous.pane;
+    restore();
     await rm(directory, { recursive: true, force: true });
   }
 });
@@ -308,14 +282,7 @@ test("falls back from bat to cat in a Rex pane", async () => {
   await writeFile(fakeCat, "#!/bin/sh\nexit 0\n", "utf8");
   await chmod(fakeCat, 0o755);
   fakeRex(directory);
-  const previous = {
-    path: process.env.PATH,
-    session: process.env.REX_SESSION,
-    pane: process.env.REX_BLOCK,
-  };
-  process.env.PATH = directory;
-  process.env.REX_SESSION = "1";
-  process.env.REX_BLOCK = "w1:p2";
+  const restore = useRex(directory);
   const calls: Array<{ command: string; args: string[] }> = [];
   try {
     const message = await performFileAction(
@@ -337,12 +304,7 @@ test("falls back from bat to cat in a Rex pane", async () => {
     assert.deepEqual(calls[0]?.args.slice(-3), [fakeCat, "--", `${process.cwd()}/README.md`]);
     assert.ok(calls[0]?.args.includes("--keep-open"));
   } finally {
-    if (previous.path == null) delete process.env.PATH;
-    else process.env.PATH = previous.path;
-    if (previous.session == null) delete process.env.REX_SESSION;
-    else process.env.REX_SESSION = previous.session;
-    if (previous.pane == null) delete process.env.REX_BLOCK;
-    else process.env.REX_BLOCK = previous.pane;
+    restore();
     await rm(directory, { recursive: true, force: true });
   }
 });

@@ -130,7 +130,7 @@ export function hasMergedRequestId(
   return entries.some(
     (entry) =>
       entry.type === "custom_message" &&
-      entry.customType === MERGE_CUSTOM_TYPE &&
+      (entry.customType === MERGE_CUSTOM_TYPE || entry.customType === "pi-herdr-btw.merge") &&
       !!entry.details &&
       typeof entry.details === "object" &&
       (entry.details as { requestId?: unknown }).requestId === requestId,

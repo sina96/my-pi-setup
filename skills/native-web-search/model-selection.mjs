@@ -31,5 +31,9 @@ export function selectModel(models, current, { provider, model } = {}) {
 	}
 	const luna = eligible.filter((item) => lunaVersion(item.id)).sort((a, b) => compareLuna(a, b) || pref(a, b))[0];
 	if (luna || active) return luna ?? active;
+	if (provider) {
+		if (eligible.length) return eligible[0];
+		throw new Error(`No authenticated native web-search model for ${provider}`);
+	}
 	throw new Error("No authenticated Luna is available and the current model does not support this helper. Pass --provider and --model for a supported model, or use a web-search tool.");
 }

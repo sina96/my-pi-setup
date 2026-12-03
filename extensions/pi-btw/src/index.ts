@@ -433,9 +433,9 @@ export async function registerBtwExtension(
   }
 
   const terminal = terminalContext();
-  if (!terminal) return;
-
-  const configStore = options.configStore ?? new ConfigStore();
+  // A parent upgraded in Herdr can still receive legacy mail, even though
+  // fresh launches now require Rex or tmux.
+  if (!terminal && !(store instanceof ContextStore && await store.hasLegacyRoot())) return;
 
   // --- Parent-side merge coordination ---------------------------------
   let sessionCtx:
@@ -484,6 +484,9 @@ export async function registerBtwExtension(
       pollTimer = undefined;
     }
   });
+
+  if (!terminal) return;
+  const configStore = options.configStore ?? new ConfigStore();
 
   pi.registerCommand("btw", {
     // Pi has no argumentHint field for extension commands (only builtins and

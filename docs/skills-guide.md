@@ -17,8 +17,8 @@ For example, install `handoff` and `writing-for-agents` in sibling folders under
 
 ## Duplicate names or missing skills
 
-Pi keeps the first discovered skill with a given name and reports a collision. Check the paths in the warning. Keep one copy if you don't need the duplicate. For a missing skill, check the installed path, `SKILL.md` frontmatter, and `.piignore` or project trust before reinstalling.
+Pi keeps the first discovered skill with a given name and reports a collision. Check the paths in the warning. Keep one copy if you don't need the duplicate. For a missing skill, check the installed path, `SKILL.md` frontmatter, ignore rules (`.gitignore`, `.ignore`, or `.fdignore`), and project trust before reinstalling.
 
 To add a bundled skill, create `skills/<name>/SKILL.md`, start Pi with the package loaded, and verify that `/skill:<name>` resolves to the new file.
 
-See [Pi's skill guide](https://pi.dev/docs/skills), [package docs](https://pi.dev/docs/packages), and [`.piignore` patterns](https://pi.dev/docs/piignore).
+See [Pi's skill guide](https://docs.pi.dev/latest/skills) and [package docs](https://docs.pi.dev/latest/packages).

@@ -16,7 +16,7 @@ import {
   type ContextStorePort,
 } from "../src/index.ts";
 import { fixturePayload } from "./fixtures.ts";
-import { stubRexOnPath } from "../../_shared/test-fixtures.ts";
+import { setTestEnv, stubRexOnPath } from "../../_shared/test-fixtures.ts";
 
 test.after(stubRexOnPath());
 
@@ -229,25 +229,11 @@ async function createHarness(
 }
 
 async function withParentEnvironment(run: () => Promise<void>): Promise<void> {
-  const previous = {
-    payload: process.env.PI_BTW_PAYLOAD,
-    session: process.env.REX_SESSION,
-    pane: process.env.REX_BLOCK,
-  };
-  delete process.env.PI_BTW_PAYLOAD;
-  process.env.REX_SESSION = "1";
-  process.env.REX_BLOCK = "w1:p1";
+  const restore = setTestEnv({ PI_BTW_PAYLOAD: undefined, REX_SESSION: "1", REX_BLOCK: "w1:p1", PI_TERMINAL_BACKEND: "rex" });
   try {
     await run();
   } finally {
-    for (const [key, value] of Object.entries({
-      PI_BTW_PAYLOAD: previous.payload,
-      REX_SESSION: previous.session,
-      REX_BLOCK: previous.pane,
-    })) {
-      if (value === undefined) delete process.env[key];
-      else process.env[key] = value;
-    }
+    restore();
   }
 }
 
@@ -332,14 +318,7 @@ test("parent command routes ask, help, and unknown words by exact first word", a
 });
 
 test("does not register the parent command outside a supported terminal", async () => {
-  const previous = {
-    payload: process.env.PI_BTW_PAYLOAD,
-    session: process.env.REX_SESSION,
-    pane: process.env.REX_BLOCK,
-  };
-  delete process.env.PI_BTW_PAYLOAD;
-  delete process.env.REX_SESSION;
-  delete process.env.REX_BLOCK;
+  const restore = setTestEnv({ PI_BTW_PAYLOAD: undefined, REX_SESSION: undefined, REX_BLOCK: undefined, TMUX: undefined, TMUX_PANE: undefined });
   try {
     const store = new FakeStore();
     const harness = await createHarness(store, async () => ({
@@ -352,10 +331,7 @@ test("does not register the parent command outside a supported terminal", async 
     assert.equal(harness.commands.has("btw"), false);
     assert.equal(harness.execCalls.length, 0);
   } finally {
-    if (previous.payload !== undefined)
-      process.env.PI_BTW_PAYLOAD = previous.payload;
-    if (previous.session !== undefined) process.env.REX_SESSION = previous.session;
-    if (previous.pane !== undefined) process.env.REX_BLOCK = previous.pane;
+    restore();
   }
 });
 
@@ -966,18 +942,11 @@ async function withChildPaneId(
   paneId: string | undefined,
   run: () => Promise<void>,
 ): Promise<void> {
-  const previous = process.env.REX_BLOCK;
-  const session = process.env.REX_SESSION;
-  if (paneId !== undefined) process.env.REX_SESSION = "1";
-  if (paneId === undefined) delete process.env.REX_BLOCK;
-  else process.env.REX_BLOCK = paneId;
+  const restore = setTestEnv({ REX_SESSION: paneId === undefined ? undefined : "1", REX_BLOCK: paneId, PI_TERMINAL_BACKEND: "rex" });
   try {
     await run();
   } finally {
-    if (previous === undefined) delete process.env.REX_BLOCK;
-    else process.env.REX_BLOCK = previous;
-    if (session === undefined) delete process.env.REX_SESSION;
-    else process.env.REX_SESSION = session;
+    restore();
   }
 }
 

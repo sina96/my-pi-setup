@@ -9,11 +9,14 @@ import {
   symlink,
   utimes,
   writeFile,
+  realpath,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import test from "node:test";
-import { ContextStore } from "../src/context-store.ts";
+import { setTestEnv } from "../../_shared/test-fixtures.ts";
+import { ContextStore, defaultContextRoot } from "../src/context-store.ts";
+import { registerBtwExtension } from "../src/index.ts";
 import {
   MERGE_PROTOCOL_VERSION,
   type MergeAck,
@@ -72,6 +75,54 @@ test("ContextStore creates, reads, and removes a private launch payload", async 
     return true;
   });
   await store.remove(payloadPath);
+});
+
+test("recovers and acknowledges pending mail in the previous root while creating in the new root", async (t) => {
+  const { base } = await createFixture(t);
+  const temp = await realpath(base);
+  t.after(setTestEnv({ TMPDIR: temp, TMP: temp, TEMP: temp, REX_SESSION: undefined, REX_BLOCK: undefined, TMUX: undefined, TMUX_PANE: undefined, PI_BTW_PAYLOAD: undefined }));
+  const payload = fixturePayload();
+  const legacy = new ContextStore(defaultContextRoot("pi-herdr-btw"));
+  const path = await legacy.create(payload);
+  const request = fixtureRequest(payload);
+  await legacy.writeMergeRequest(path, request);
+
+  const store = new ContextStore();
+  const fresh = await store.create(payload);
+  assert.match(basename(dirname(dirname(fresh))), /^pi-btw(?:-\d+)?$/);
+  assert.deepEqual(new Set(await store.listLaunchPayloadPaths()), new Set([fresh, path]));
+  assert.deepEqual(await store.read(path), payload);
+  assert.deepEqual(await store.readMergeRequest(path), request);
+  const handlers = new Map<string, Function>();
+  const messages: unknown[] = [];
+  const prompts: string[] = [];
+  const entries: unknown[] = [];
+  await registerBtwExtension({
+    on: (name: string, handler: Function) => handlers.set(name, handler),
+    registerCommand: () => assert.fail("fresh launches need a supported terminal"),
+    sendMessage: (message: unknown) => messages.push(message),
+    sendUserMessage: (prompt: string) => prompts.push(prompt),
+  } as never, { store });
+  t.after(() => handlers.get("session_shutdown")?.());
+  const ctx = {
+    sessionManager: { getSessionId: () => payload.parentSessionId, getEntries: () => entries },
+    isIdle: () => true,
+    ui: { notify() {} },
+  };
+  await handlers.get("session_start")!({ reason: "reload" }, ctx);
+  await handlers.get("agent_settled")!();
+  assert.equal(messages.length, 1);
+  assert.deepEqual(prompts, [request.prompt]);
+  assert.equal((await legacy.readMergeAck(path) as MergeAck).status, "accepted");
+
+  // An old parent may have appended a merge but stopped before writing its ack.
+  const secondRequest = { ...request, requestId: "previously-delivered" };
+  entries.push({ type: "custom_message", customType: "pi-herdr-btw.merge", details: { requestId: secondRequest.requestId } });
+  await legacy.writeMergeRequest(path, secondRequest);
+  await handlers.get("agent_settled")!();
+  assert.equal(messages.length, 1);
+  assert.deepEqual(prompts, [request.prompt]);
+  assert.equal((await legacy.readMergeAck(path) as MergeAck).requestId, secondRequest.requestId);
 });
 
 test("ContextStore removes the launch directory when payload creation fails", async (t) => {

@@ -9,7 +9,7 @@ compatibility: Requires Node.js, Pi 1.8+, an authenticated OpenAI Codex, OpenAI 
 
 Ask the provider to search the web and return a brief with full source URLs.
 
-Vendored from [`mitsuhiko/agent-stuff`](https://github.com/mitsuhiko/agent-stuff/tree/d265b8ef32f896d3ef3bc6a45bd7b8e0d02150e0/skills/native-web-search) at commit `d265b8ef32f896d3ef3bc6a45bd7b8e0d02150e0`, under Apache-2.0. The helper uses Pi's catalog and credentials. It picks the newest authenticated chat Luna, then falls back to the active model if it supports native search here. Outside Pi, it checks the saved default for fallback.
+Vendored from [`mitsuhiko/agent-stuff`](https://github.com/mitsuhiko/agent-stuff/tree/d265b8ef32f896d3ef3bc6a45bd7b8e0d02150e0/skills/native-web-search) at commit `d265b8ef32f896d3ef3bc6a45bd7b8e0d02150e0`, under Apache-2.0. The helper uses Pi's catalog and credentials. It picks the newest authenticated chat Luna, then falls back to the active model if it supports native search here. When no active model is available, it checks the saved default for fallback.
 
 ## When to use it
 
@@ -42,8 +42,8 @@ Optional flags:
 
 - `--provider openai-codex|openai|anthropic` — restrict model selection to this provider
 - `--model <model-id>` — select an exact authenticated model; combine with `--provider` to disambiguate
-- `--timeout <ms>`
-- `--temperature <0.0-2.0>` — override model temperature (Anthropic defaults to 0)
+- `--timeout <ms>` — separate limits for credential lookup and the search request (including the response body). Together they can take about twice this value, plus setup and credential-write cleanup.
+- `--temperature <0.0-2.0>` — override model temperature (Anthropic defaults to 0; omitted for OpenAI's Sign in with ChatGPT route)
 - `--top-p <0.0-1.0>` — override nucleus sampling probability
 - `--json`
 
@@ -79,12 +79,14 @@ Treat the result as a research lead, not proof. Verify consequential claims agai
 
 ## Environment
 
+Pi's agent-callable shell tools supply `PI_PROVIDER` and `PI_MODEL` for active-model fallback. User-entered `!` and `!!` commands do not inject those variables. For a manual call targeting a specific model, pass both flags: `node search.mjs "release notes" --provider anthropic --model claude-sonnet-4-6`.
+
 Pi automatically sets `AI_AGENT=pi` in child-process environments. The search script inherits this variable for agent attribution when making provider API calls. Do not override or remove it.
 
 ## Privacy, credentials, and cost
 
 - The query and purpose are sent to the selected model provider and its native search service.
-- Pi's SDK resolves credentials from the active agent directory; normal OAuth refresh can update `auth.json`.
+- Pi's SDK resolves credentials from the active agent directory; normal OAuth refresh can update `auth.json`. Change stored bare environment-variable references such as `MY_ANTHROPIC_KEY` to `$MY_ANTHROPIC_KEY` or `${MY_ANTHROPIC_KEY}`. Literal keys and `!command` values need no change.
 - Native search and the secondary model may consume provider quota.
 - No extra npm installation is required.
 

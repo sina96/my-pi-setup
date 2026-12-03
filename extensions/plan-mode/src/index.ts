@@ -62,6 +62,8 @@ function extractAssistantText(messages: unknown[]): string | undefined {
       .trim();
     const lines = text.split(/\r?\n/);
     let fence: string | undefined;
+    let start = -1;
+    let end = lines.length;
     for (let i = 0; i < lines.length; i++) {
       const marker = lines[i]!.match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
       if (marker) {
@@ -69,11 +71,16 @@ function extractAssistantText(messages: unknown[]): string | undefined {
         else if (marker[1]!.startsWith(fence) && !marker[2]!.trim()) fence = undefined;
         continue;
       }
-      if (!fence && /^## Plan[ \t]*$/.test(lines[i]!)) {
-        return lines.slice(i + 1).some((line) => line.trim()) ? lines.slice(i).join("\n") : undefined;
+      if (fence) continue;
+      if (start >= 0 && /^ {0,3}#{1,2}(?:[ \t]|$)/.test(lines[i]!)) {
+        end = i;
+        break;
       }
+      if (start < 0 && /^## Plan[ \t]*$/.test(lines[i]!)) start = i;
     }
-    return undefined;
+    return start >= 0 && lines.slice(start + 1, end).some((line) => line.trim())
+      ? lines.slice(start, end).join("\n").trimEnd()
+      : undefined;
   }
   return undefined;
 }

@@ -49,7 +49,12 @@ function rexArgs(terminal: Extract<Terminal, { kind: "rex" }>, args: string[]): 
 }
 
 export class PaneLaunchError extends Error {
-  constructor(message: string, readonly possiblyStarted: boolean) { super(message); }
+  readonly possiblyStarted: boolean;
+
+  constructor(message: string, possiblyStarted: boolean) {
+    super(message);
+    this.possiblyStarted = possiblyStarted;
+  }
 }
 
 export async function openPane(pi: Exec, terminal: Terminal, options: OpenOptions): Promise<string> {

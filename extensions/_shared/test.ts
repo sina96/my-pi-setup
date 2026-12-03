@@ -36,6 +36,33 @@ test("opens a detached tmux tab in the parent session without shell interpolatio
   ]);
 });
 
+test("opens a tmux split next to the parent pane", async () => {
+  const { pi, calls } = stub([{ code: 0, stdout: "%12\n" }]);
+  assert.equal(await openPane(pi, tmux, { cwd: "/repo", split: "right", command: ["pi"] }), "%12");
+  assert.deepEqual(calls.map(([cmd, args]) => [cmd, ...args.slice(0, 4)]), [["tmux", "split-window", "-t", "%1", "-h"]]);
+});
+
+test("focuses the target tmux pane after selecting its window", async () => {
+  const { pi, calls } = stub([{ code: 0, stdout: "" }, { code: 0, stdout: "" }]);
+  await paneAction(pi, tmux, "focus", "%12");
+  assert.deepEqual(calls, [["tmux", ["select-window", "-t", "%12"]], ["tmux", ["select-pane", "-t", "%12"]]]);
+});
+
+test("propagates failure from either tmux focus command", async () => {
+  const ok = { code: 0, stdout: "" };
+  const fail = { code: 1, stdout: "", stderr: "target unavailable" };
+  for (const responses of [[fail], [ok, fail]]) {
+    await assert.rejects(paneAction(stub(responses).pi, tmux, "focus", "%12"), /target unavailable/);
+  }
+});
+
+test("closes and interrupts only the target tmux pane", async () => {
+  const { pi, calls } = stub([{ code: 0, stdout: "" }, { code: 0, stdout: "" }]);
+  await paneAction(pi, tmux, "close", "%12");
+  await paneAction(pi, tmux, "interrupt", "%13");
+  assert.deepEqual(calls, [["tmux", ["kill-pane", "-t", "%12"]], ["tmux", ["send-keys", "-t", "%13", "Escape"]]]);
+});
+
 test("scopes Rex interrupt to the child pane and session", async () => {
   const { pi, calls } = stub([{ code: 0, stdout: "" }]);
   await paneAction(pi, rex, "interrupt", "child");

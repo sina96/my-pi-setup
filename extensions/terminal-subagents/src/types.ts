@@ -33,7 +33,7 @@ export interface SubagentRun {
   name: string;
   task: string;
   cwd: string;
-  paneId: string;
+  paneId?: string;
   terminal: Terminal;
   resultPath: string;
   exitCodePath: string;
@@ -59,7 +59,7 @@ export interface SubagentDetails {
   name: string;
   status: RunStatus;
   cwd: string;
-  paneId: string;
+  paneId?: string;
   provider: string;
   model: string;
   thinking: string;

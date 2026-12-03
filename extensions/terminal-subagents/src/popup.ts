@@ -151,7 +151,7 @@ export function renderSubagentsPopup(
     lines.push(row(`${theme.fg("muted", "cwd")}  ${shortPath(selected.cwd)}`));
     lines.push(
       row(
-        `${theme.fg("muted", "pane")} ${selected.paneClosed ? "closed" : selected.paneId}  ${theme.fg("muted", "model")} ${selected.provider}/${selected.model}  ${theme.fg("muted", "thinking")} ${selected.thinking}`,
+        `${theme.fg("muted", "pane")} ${selected.paneClosed ? "closed" : selected.paneId ?? "unknown"}  ${theme.fg("muted", "model")} ${selected.provider}/${selected.model}  ${theme.fg("muted", "thinking")} ${selected.thinking}`,
       ),
     );
     if (selected.sessionFile)

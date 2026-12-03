@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { getAgentDir, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { listPanes, openPane, paneAction, piInvocation, shellQuote, type Terminal } from "../../_shared/terminal.ts";
+import { listPanes, openPane, paneAction, PaneLaunchError, piInvocation, shellQuote, type Terminal } from "../../_shared/terminal.ts";
 import type { ChildResult, SubagentRun } from "./types.ts";
 
 const MAX_RUNNING = 4;
@@ -77,13 +77,15 @@ export class SubagentManager {
   private ticking = false;
   private counter = 0;
   private reserved = 0;
+  private generation = 0;
 
   adopt(pi: ExtensionAPI, ctx: ExtensionContext, deliver: Deliver): void {
     this.pi = pi;
     this.ctx = ctx;
     this.deliver = deliver;
     if (this.runningCount()) this.startPolling();
-    this.notify();
+    if (ctx.isIdle()) this.flushDeliveries();
+    else this.notify();
   }
 
   detach(): void {
@@ -113,6 +115,7 @@ export class SubagentManager {
       throw new Error("Subagent runtime is not attached to a Pi session");
     if (this.runningCount() + this.reserved >= MAX_RUNNING)
       throw new Error(`At most ${MAX_RUNNING} subagents may run concurrently`);
+    const generation = this.generation;
     this.reserved += 1;
     try {
       if (!options.task.trim())
@@ -167,9 +170,18 @@ export class SubagentManager {
       const script = `#!/bin/bash\n${command}\ncode=$?\nprintf '%s\\n' "$code" > ${shellQuote(exitCodePath)}\nexit "$code"\n`;
       await writeFile(scriptPath, script, { encoding: "utf8", mode: 0o700 });
 
-      const paneId = await openPane(this.pi, options.terminal, {
-        cwd: options.cwd, label: paneLabel, focus: false, command: ["/bin/bash", scriptPath],
-      });
+      if (generation !== this.generation) throw new Error("Parent Pi session changed");
+      let paneId: string | undefined;
+      try {
+        paneId = await openPane(this.pi, options.terminal, {
+          cwd: options.cwd, label: paneLabel, focus: false, command: ["/bin/bash", scriptPath],
+        });
+      } catch (error) {
+        if (!(error instanceof PaneLaunchError) || !error.possiblyStarted) throw error;
+        // Without a pane ID, only child artifacts can confirm completion.
+        // Register it as running so it keeps its slot and gets polled.
+      }
+      if (generation !== this.generation) throw new Error("Parent Pi session changed");
       const run: SubagentRun = {
         id,
         token,
@@ -196,7 +208,7 @@ export class SubagentManager {
       this.startPolling();
       return run;
     } finally {
-      this.reserved -= 1;
+      if (generation === this.generation) this.reserved -= 1;
     }
   }
 
@@ -204,6 +216,7 @@ export class SubagentManager {
     const run = this.require(id);
     if (isTerminal(run)) return run;
     if (!this.pi) throw new Error("Subagent runtime is not attached");
+    if (!run.paneId) throw new Error(`Pane ID for ${id} is unknown`);
     await paneAction(this.pi, run.terminal, "interrupt", run.paneId);
     run.status = "interrupted";
     this.notify();
@@ -220,6 +233,7 @@ export class SubagentManager {
   ): Promise<SubagentRun> {
     const run = this.require(id);
     if (!run.paneClosed) {
+      if (!run.paneId) throw new Error(`Pane ID for ${id} is unknown`);
       if (this.pi) {
         try {
           await paneAction(this.pi, run.terminal, "close", run.paneId);
@@ -246,6 +260,7 @@ export class SubagentManager {
     const run = this.require(id);
     if (run.paneClosed) throw new Error(`Pane for ${id} is closed`);
     if (!this.pi) throw new Error("Subagent runtime is not attached");
+    if (!run.paneId) throw new Error(`Pane ID for ${id} is unknown`);
     await paneAction(this.pi, run.terminal, "focus", run.paneId);
     return run;
   }
@@ -307,6 +322,7 @@ export class SubagentManager {
   }
 
   reset(): void {
+    this.generation += 1;
     this.runs.clear();
     this.pendingDelivery.clear();
     this.stopPolling();
@@ -378,7 +394,7 @@ export class SubagentManager {
           }
         }
         const exited = existsSync(run.exitCodePath);
-        if (this.pi && !exited && Date.now() - (run.lastPaneCheckAt ?? run.startedAt) >= PANE_CHECK_MS) {
+        if (this.pi && run.paneId && !exited && Date.now() - (run.lastPaneCheckAt ?? run.startedAt) >= PANE_CHECK_MS) {
           run.lastPaneCheckAt = Date.now();
           const key = run.terminal.kind === "rex" ? run.terminal.session : "tmux";
           if (!paneLists.has(key)) paneLists.set(key, await listPanes(this.pi, run.terminal).catch(() => undefined));
@@ -409,6 +425,7 @@ export class SubagentManager {
   }
 
   private settle(run: SubagentRun): void {
+    if (this.runs.get(run.id) !== run) return;
     if (!this.runningCount()) this.stopPolling();
     if (!run.consumed && !run.delivered) {
       this.pendingDelivery.add(run.id);

@@ -168,13 +168,41 @@ function extractEventData(chunk) {
 	return payload;
 }
 
-async function runOpenAISearch({ provider, model, apiKey, headers, query, purpose, timeoutMs, baseUrl, temperature, topP }) {
+function mergeHeaders(...layers) {
+	const headers = new Headers();
+	for (const layer of layers) {
+		for (const [name, value] of Object.entries(layer ?? {})) {
+			if (value === null) headers.delete(name);
+			else if (value !== undefined) headers.set(name, value);
+		}
+	}
+	return headers;
+}
+
+function bearerToken(headers) {
+	return /^Bearer\s+(\S+)$/i.exec(headers.get("authorization") ?? "")?.[1];
+}
+
+async function runOpenAISearch({ provider, model, apiKey, headerLayers, query, purpose, timeoutMs, baseUrl, temperature, topP }) {
 	const codex = provider === "openai-codex";
 	const tokenAccountId = decodeJwtAccountId(apiKey);
-	if (codex && !tokenAccountId && !new Headers(headers).has("chatgpt-account-id")) {
+	const headers = mergeHeaders({
+		...(apiKey ? { authorization: `Bearer ${apiKey}` } : {}),
+		...(codex && tokenAccountId ? { "chatgpt-account-id": tokenAccountId } : {}),
+		"content-type": "application/json",
+		accept: "text/event-stream",
+		"OpenAI-Beta": "responses=experimental",
+		...(codex ? { originator: "pi-native-web-search-skill" } : {}),
+	}, ...headerLayers);
+	const token = bearerToken(headers);
+	if (!apiKey && !token) throw new Error(`No usable credentials for ${provider}`);
+	if (codex && !headers.has("chatgpt-account-id")) {
 		throw new Error("Could not determine ChatGPT account ID for openai-codex token.");
 	}
 
+	const endpoint = codex ? resolveCodexUrl(baseUrl) : `${(baseUrl || "https://api.openai.com/v1").replace(/\/+$/, "").replace(/\/responses$/, "")}/responses`;
+	// Match Pi's direct OpenAI route: non-sk credentials are ChatGPT access tokens.
+	const chatGPTSignIn = provider === "openai" && endpoint === "https://api.openai.com/v1/responses" && token && !token.startsWith("sk-");
 	const body = {
 		model,
 		store: false,
@@ -183,24 +211,15 @@ async function runOpenAISearch({ provider, model, apiKey, headers, query, purpos
 		input: [{ role: "user", content: buildUserPrompt(query, purpose) }],
 		tools: [{ type: "web_search" }],
 		tool_choice: "required",
-		...(Number.isFinite(temperature) ? { temperature } : {}),
+		...(!chatGPTSignIn && Number.isFinite(temperature) ? { temperature } : {}),
 		...(Number.isFinite(topP) ? { top_p: topP } : {}),
 	};
 
-	const endpoint = codex ? resolveCodexUrl(baseUrl) : `${(baseUrl || "https://api.openai.com/v1").replace(/\/+$/, "").replace(/\/responses$/, "")}/responses`;
-	const signal = typeof AbortSignal !== "undefined" && AbortSignal.timeout ? AbortSignal.timeout(timeoutMs) : undefined;
+	const signal = AbortSignal.timeout(timeoutMs);
 
 	const res = await fetch(endpoint, {
 		method: "POST",
-		headers: {
-			authorization: `Bearer ${apiKey}`,
-			...(codex && tokenAccountId ? { "chatgpt-account-id": tokenAccountId } : {}),
-			"content-type": "application/json",
-			accept: "text/event-stream",
-			"OpenAI-Beta": "responses=experimental",
-			...(codex ? { originator: "pi-native-web-search-skill" } : {}),
-			...headers,
-		},
+		headers,
 		body: JSON.stringify(body),
 		signal,
 	});
@@ -213,16 +232,14 @@ async function runOpenAISearch({ provider, model, apiKey, headers, query, purpos
 		throw new Error("Codex response had no body");
 	}
 
-	const reader = res.body.getReader();
 	const decoder = new TextDecoder();
 	let buffer = "";
 	let text = "";
 	let fallbackText = "";
 	let searched = false;
+	let completed = false;
 
-	while (true) {
-		const { done, value } = await reader.read();
-		if (done) break;
+	stream: for await (const value of res.body) {
 		buffer = (buffer + decoder.decode(value, { stream: true })).replace(/\r\n/g, "\n");
 
 		let idx = buffer.indexOf("\n\n");
@@ -261,11 +278,21 @@ async function runOpenAISearch({ provider, model, apiKey, headers, query, purpos
 			}
 
 			if (event.type === "response.failed") {
-				throw new Error(event.response?.error?.message || "Codex response failed");
+				throw new Error(event.response?.error?.message || "OpenAI response failed");
+			}
+			if (event.type === "response.incomplete") throw new Error("OpenAI response was incomplete");
+			if (event.type === "response.completed" || (codex && event.type === "response.done")) {
+				const status = event.response?.status;
+				if ((status ?? (event.type === "response.completed" ? "completed" : undefined)) !== "completed") {
+					throw new Error("OpenAI response was incomplete");
+				}
+				completed = true;
+				break stream;
 			}
 		}
 	}
 
+	if (!completed) throw new Error("OpenAI stream ended without a completed response");
 	if (!searched) throw new Error("The provider returned no completed web search.");
 	const finalText = (text || fallbackText || "").trim();
 	if (!finalText) {
@@ -274,11 +301,11 @@ async function runOpenAISearch({ provider, model, apiKey, headers, query, purpos
 	return finalText;
 }
 
-function buildAnthropicHeaders(apiKey) {
-	const oauthToken = typeof apiKey === "string" && apiKey.includes("sk-ant-oat");
+function buildAnthropicHeaders(apiKey, authorizationToken) {
+	const oauthToken = (apiKey ?? authorizationToken)?.includes("sk-ant-oat");
 	if (oauthToken) {
 		return {
-			authorization: `Bearer ${apiKey}`,
+			...(apiKey ? { authorization: `Bearer ${apiKey}` } : {}),
 			"anthropic-version": "2023-06-01",
 			"anthropic-beta": "claude-code-20250219,oauth-2025-04-20,web-search-2025-03-05",
 			"content-type": "application/json",
@@ -288,7 +315,7 @@ function buildAnthropicHeaders(apiKey) {
 		};
 	}
 	return {
-		"x-api-key": apiKey,
+		...(apiKey ? { "x-api-key": apiKey } : {}),
 		"anthropic-version": "2023-06-01",
 		"anthropic-beta": "web-search-2025-03-05",
 		"content-type": "application/json",
@@ -296,7 +323,10 @@ function buildAnthropicHeaders(apiKey) {
 	};
 }
 
-async function runAnthropicSearch({ model, apiKey, headers, baseUrl, query, purpose, timeoutMs, temperature, topP }) {
+async function runAnthropicSearch({ model, provider, apiKey, headerLayers, baseUrl, query, purpose, timeoutMs, temperature, topP }) {
+	const token = bearerToken(mergeHeaders(...headerLayers));
+	const headers = mergeHeaders(buildAnthropicHeaders(apiKey, token), ...headerLayers);
+	if (!headers.get("x-api-key") && !bearerToken(headers)) throw new Error(`No usable credentials for ${provider}`);
 	const body = {
 		model,
 		max_tokens: 1800,
@@ -311,7 +341,7 @@ async function runAnthropicSearch({ model, apiKey, headers, baseUrl, query, purp
 
 	const res = await fetch(`${(baseUrl || "https://api.anthropic.com").replace(/\/+$/, "").replace(/\/v1$/, "")}/v1/messages`, {
 		method: "POST",
-		headers: { ...buildAnthropicHeaders(apiKey), ...headers },
+		headers,
 		body: JSON.stringify(body),
 		signal,
 	});
@@ -328,6 +358,7 @@ async function runAnthropicSearch({ model, apiKey, headers, baseUrl, query, purp
 		throw new Error("Anthropic returned non-JSON response");
 	}
 
+	if (parsed.stop_reason === "pause_turn") throw new Error("Anthropic response was incomplete (pause_turn)");
 	if (!(parsed.content || []).some((item) => item.type === "web_search_tool_result" && Array.isArray(item.content))) {
 		throw new Error("Anthropic returned no successful web search.");
 	}
@@ -365,9 +396,13 @@ async function main() {
 		: { provider: settings.defaultProvider, id: settings.defaultModel };
 	const candidates = runtime.getModels().filter((model) => runtime.hasConfiguredAuth(model.provider));
 	const model = selectModel(candidates, current, args);
-	const resolved = await runtime.getAuth(model, { signal: AbortSignal.timeout(args.timeoutMs) });
-	await runtime.settleCredentialWrites();
-	if (!resolved?.auth.apiKey) throw new Error(`No usable credentials for ${model.provider}`);
+	let resolved;
+	try {
+		resolved = await runtime.getAuth(model, { signal: AbortSignal.timeout(args.timeoutMs) });
+	} finally {
+		await runtime.settleCredentialWrites();
+	}
+	if (!resolved?.auth) throw new Error(`No usable credentials for ${model.provider}`);
 	const provider = model.provider;
 	const search = provider === "anthropic" ? runAnthropicSearch : runOpenAISearch;
 	const text = await search({
@@ -375,7 +410,7 @@ async function main() {
 		provider,
 		model: model.id,
 		apiKey: resolved.auth.apiKey,
-		headers: { ...model.headers, ...resolved.auth.headers },
+		headerLayers: [model.headers, resolved.auth.headers],
 		baseUrl: resolved.auth.baseUrl ?? model.baseUrl,
 	});
 

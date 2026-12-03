@@ -290,7 +290,9 @@ export default function terminalSubagents(pi: ExtensionAPI): void {
         content: [
           {
             type: "text",
-            text: `Started ${run.id} "${run.name}" in a terminal tab. Its result will be delivered automatically; do not poll.`,
+            text: run.paneId
+              ? `Started ${run.id} "${run.name}" in a terminal tab. Its result will be delivered automatically; do not poll.`
+              : `Launch of ${run.id} "${run.name}" could not be confirmed. Pi is watching for its result; do not retry.`,
           },
         ],
         details: details(run),

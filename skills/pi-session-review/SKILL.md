@@ -10,7 +10,7 @@ Start with usage counts. Read only the sessions you need to explain a pattern. T
 
 ## 1. Set scope and establish a baseline
 
-Use the requested date range, project, or workflow. Default to the last 30 local calendar days in the current Pi profile. Say what is excluded, such as ephemeral sessions, separate profiles, or child sessions written to another directory.
+Use the requested date range, project, or workflow. Default to the last 30 local calendar days in the current Pi profile. `aggregate` selects sessions by `session.startedAt`: it includes sessions started during the selected days and excludes activity recorded in older sessions. Say what is excluded, such as ephemeral sessions, separate profiles, or child sessions written to another directory.
 
 Run `node <absolute skill directory>/usage.mts --days 30` for JSON, or ask the user to open `/usage 30` for the TUI view. The script reuses the extension's local scanner, reads no credentials, and emits metadata totals only. It defaults to `$PI_CODING_AGENT_DIR/sessions` (or `~/.pi/agent/sessions`); pass `--sessions <absolute path>` when Pi uses a custom session directory. Do not equate reported tokens with unique text or zero reported cost with free usage. Pi may record cached, branched, or nested activity; aggregate numbers estimate recorded activity, not task quality.
 
