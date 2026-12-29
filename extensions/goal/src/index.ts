@@ -323,7 +323,7 @@ export default function goalExtension(pi: ExtensionAPI) {
   pi.registerTool({
     name: "finish_goal",
     label: "Finish Goal",
-    description: "Only when a /goal is active: mark it complete after requirement-by-requirement verification, or blocked when user input/external change is required. Do not call this merely because a task list is complete.",
+    description: "Direct only (not codemode). Only when a /goal is active: mark it complete after requirement-by-requirement verification, or blocked when user input/external change is required. Do not call this merely because a task list is complete.",
     exposure: "model-only",
     parameters: Type.Object({
       status: Type.Union([Type.Literal("complete"), Type.Literal("blocked")]),
@@ -348,6 +348,7 @@ export default function goalExtension(pi: ExtensionAPI) {
       return matches.length ? matches.map((item) => ({ value: item, label: item })) : null;
     },
     handler: async (args, ctx) => {
+      if (ctx.hasUI) pi.events?.emit("session-insights:activation", "/goal");
       const trimmed = args.trim();
       const [command, ...rest] = trimmed.split(/\s+/);
       const action = command?.toLowerCase();

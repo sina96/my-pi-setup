@@ -223,6 +223,7 @@ async function configureChild(
     description:
       "Side-thread /btw: fold this side thread into the parent and continue there (/btw merge <prompt...>)",
     handler: async (args, ctx) => {
+      if (ctx.hasUI) pi.events?.emit("session-insights:activation", "/btw");
       if (args.trim() === LAUNCH_DRAFT_ARG) {
         if (launchDraftPending && payload) {
           launchDraftPending = false;
@@ -495,6 +496,7 @@ export async function registerBtwExtension(
     description:
       "[question] — Open a terminal side thread, or use ask, config, merge, help",
     handler: async (args, ctx) => {
+      if (ctx.hasUI) pi.events?.emit("session-insights:activation", "/btw");
       sessionCtx = ctx;
       notifyFn = (message, type) => ctx.ui.notify(message, type);
       const route = parseBtwCommand(args);

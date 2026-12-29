@@ -7,12 +7,13 @@ import type {
 import { BorderedLoader, getAgentDir } from "@earendil-works/pi-coding-agent";
 import { matchesKey } from "@earendil-works/pi-tui";
 import { buildContextInsight } from "./context.js";
-import { aggregate, scanSessions } from "./scan.js";
+import { trackActions } from "./actions.js";
+import { ACTIVATION, aggregate, scanSessions } from "./scan.js";
 import type { InsightsData, InsightsView } from "./types.js";
-import { formatCost, formatCount, renderInsightsPopup } from "./view.js";
+import { actionLines, costLines, formatCost, formatCount, renderInsightsPopup, toolLines } from "./view.js";
 
-const RANGES = [7, 30, 90] as const;
-const VIEWS: InsightsView[] = ["overview", "models", "projects", "tools", "context"];
+const RANGES = [7, 30, 60, 90] as const;
+const VIEWS: InsightsView[] = ["overview", "models", "projects", "tools", "context", "friction", "actions", "cost"];
 const CACHE_MS = 15_000;
 
 type PopupOutcome =
@@ -21,6 +22,7 @@ type PopupOutcome =
 
 export default function sessionInsights(pi: ExtensionAPI) {
   let cache: InsightsData | undefined;
+  trackActions(pi);
 
   async function load(ctx: ExtensionContext, force: boolean): Promise<InsightsData | undefined> {
     if (!force && cache && Date.now() - cache.generatedAt.getTime() < CACHE_MS) return cache;
@@ -79,9 +81,10 @@ export default function sessionInsights(pi: ExtensionAPI) {
   }
 
   async function show(args: string, ctx: ExtensionCommandContext): Promise<void> {
+    if (ctx.hasUI) pi.events.emit(ACTIVATION, "/usage");
     const words = args.trim().toLowerCase().split(/\s+/).filter(Boolean);
-    const requestedDays = words.map(Number).find((value) => RANGES.includes(value as 7 | 30 | 90));
-    let initialRange = requestedDays ? RANGES.indexOf(requestedDays as 7 | 30 | 90) : 1;
+    const requestedDays = RANGES.find(days => words.includes(String(days)));
+    let initialRange = requestedDays ? RANGES.indexOf(requestedDays) : 1;
     const requestedView = VIEWS.find((view) => words.includes(view));
     let initialView = requestedView ? VIEWS.indexOf(requestedView) : 0;
     let force = words.includes("refresh") || words.includes("r");
@@ -95,7 +98,13 @@ export default function sessionInsights(pi: ExtensionAPI) {
         pi.sendMessage(
           {
             customType: "session-insights",
-            content: headlessSummary(data, RANGES[initialRange]),
+            content: requestedView === "cost"
+              ? costLines(aggregate(data, RANGES[initialRange])).join("\n")
+              : requestedView === "actions"
+              ? actionLines(aggregate(data, RANGES[initialRange])).join("\n")
+              : requestedView === "tools" || requestedView === "friction"
+              ? toolLines(aggregate(data, RANGES[initialRange]), requestedView === "friction").join("\n")
+              : headlessSummary(data, RANGES[initialRange]),
             display: true,
           },
           { triggerTurn: false },
@@ -113,7 +122,6 @@ export default function sessionInsights(pi: ExtensionAPI) {
             render(width: number) {
               return renderInsightsPopup(
                 aggregate(data, RANGES[rangeIndex]),
-                rangeIndex,
                 VIEWS[viewIndex],
                 width,
                 theme,
@@ -156,7 +164,7 @@ export default function sessionInsights(pi: ExtensionAPI) {
               } else if (matchesKey(input, "right") || input.toLowerCase() === "l") {
                 rangeIndex = (rangeIndex + 1) % RANGES.length;
                 scrollOffset = 0;
-              } else if (/^[1-5]$/.test(input)) {
+              } else if (/^[1-8]$/.test(input)) {
                 viewIndex = Number(input) - 1;
                 scrollOffset = 0;
               } else {

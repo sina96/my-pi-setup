@@ -1,3 +1,4 @@
+import { limits, countdown } from "./src/limits.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -39,6 +40,27 @@ function context(overrides: Record<string, unknown> = {}): ExtensionContext {
     ...overrides,
   } as never;
 }
+
+test("quota windows use explicit units and expire on reset or after 15 minutes", () => {
+  const headers = { "x-codex-primary-window-minutes": "300", "x-codex-primary-used-percent": "28", "x-codex-primary-reset-at": "600" };
+  assert.deepEqual(limits("openai-codex", headers, undefined, 0), [{ label: "5h", remaining: 72, reset: 600000, expires: 600000 }]);
+  assert.deepEqual(limits("openai-codex", headers, undefined, 600000), []);
+  assert.deepEqual(limits("openai", headers), []);
+  assert.equal(limits("anthropic", { "anthropic-ratelimit-unified-7d-utilization": "0.61" })[0]?.remaining, 39);
+  assert.deepEqual(limits("anthropic", { "anthropic-ratelimit-unified-5h-utilization": "12" }), []);
+  const stream = { type: "codex.rate_limits", rate_limits: { secondary: { window_minutes: 10080, used_percent: 100 } } };
+  assert.deepEqual(limits("openai-codex", {}, stream, 0)[0], { label: "7d", remaining: 0, reset: undefined, expires: 900000 });
+  assert.equal(countdown(134 * 60000, 0), "2h14m");
+});
+
+test("fresh-session reminder is based on token count, not the model window percentage", () => {
+  const snapshot = { project: "pi", runtimes: [], thinkingLevel: "high", usage: { input: 0, output: 0, cost: 0 } };
+  const render = (tokens: number | null) => renderStatusline(theme,
+    context({ getContextUsage: () => ({ tokens, percent: 30 }) }), snapshot, null, "minimal", 120);
+  assert.doesNotMatch(render(149999), /\/new/);
+  assert.doesNotMatch(render(null), /\/new/);
+  assert.match(render(150000), /\/new for next spec/);
+});
 
 test("balanced footer includes native model, thinking, token, and cost information", () => {
   const ctx = context();
@@ -203,4 +225,10 @@ test("thinking updates redraw and codemode changes appear on the next render", a
   assert.match(footer.render(200)[0]!, /codemode⚡/);
   active = [];
   assert.match(footer.render(200)[0]!, /codemode:off/);
+  handlers.get("after_provider_response")![0]({ headers: {
+    "x-codex-primary-used-percent": "12", "x-codex-primary-window-minutes": "300",
+  } }, ctx);
+  assert.match(footer.render(200)[0]!, /5h 88%/);
+  handlers.get("model_select")![0]({}, ctx);
+  assert.doesNotMatch(footer.render(200)[0]!, /5h 88%/);
 });

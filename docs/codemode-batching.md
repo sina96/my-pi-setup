@@ -23,7 +23,8 @@ The footer shows `codemode⚡` when the tool is enabled, not just while a script
 | Recall past work | Narrow the session paths first. Query at most three selected sessions at a time; each sends transcript content to a model and consumes quota. |
 | Inspect subagent progress | Filter one `subagent_list` snapshot. Use `subagent_check` for one run if needed. Results arrive automatically, so don't poll. |
 | Local evidence and current web research | Run one public web query alongside independent local reads. Prefer an installed search/fetch tool for iterative browsing. |
-| Decisions, workflow state, and child controls | Call `ask_user`, `task_list`, `finish_goal`, `plan_complete`, `subagent_spawn`, `subagent_wait`, and `subagent_cancel` directly. |
+| Task progress | Await `tools.task_list` in sequence with related work. Check verification results before advancing; later failures do not roll back updates. |
+| Decisions, workflow state, and child controls | Call `ask_user`, `finish_goal`, `plan_complete`, `subagent_spawn`, `subagent_wait`, and `subagent_cancel` directly. |
 
 Codemode is not a read-only sandbox. Nested tools still run under Pi's permission hooks, and a script error doesn't undo calls that already finished. PLAN and review block Codemode and MCP; use their direct inspection tools.
 
@@ -102,34 +103,22 @@ the configured root.
 
 ## Combine local evidence with native web search
 
-Skills are instructions, not methods of `tools`: there is no
-`tools.native_web_search()` simply because that skill is loaded. The existing
-[skill helper](../skills/native-web-search/SKILL.md) can be called through
-`tools.bash` with `--json`, alongside an independent local search.
-
-Use the actual absolute helper path resolved from its SKILL.md. A script can use:
+With the bundled native-web extension loaded:
 
 ```js
-const script = "/absolute/path/to/native-web-search/search.mjs";
-const quote = value => "'" + value.replaceAll("'", "'\\''") + "'";
-const command = ["node", quote(script), quote("Pi codemode tool output schemas"),
-  "--purpose", quote("Compare upstream guidance with our implementation"),
-  "--json"].join(" ");
-const results = await Promise.allSettled([
+const [local, web] = await Promise.allSettled([
   tools.simply_grep({ pattern: "outputSchema", path: "extensions", limit: 30 }),
-  tools.bash({ command, timeout: 150 }),
+  tools.web_search({ query: "Pi codemode tool output schemas", maxSources: 4 }),
 ]);
-return results.map((result, i) => {
-  if (result.status !== "fulfilled") return { source: i, error: String(result.reason) };
-  if (i === 0) return { source: "local", matches: result.value.matches, truncated: result.value.truncated };
-  const web = result.value;
-  if (web.exit_code !== 0 || web.truncated) return { source: "web", error: web.output };
-  const brief = JSON.parse(web.output);
-  return { source: "web", provider: brief.provider, model: brief.model, findings: brief.result };
-});
+return {
+  local: local.status === "fulfilled" ? local.value.matches : String(local.reason),
+  web: web.status === "fulfilled" ? web.value : String(web.reason),
+};
 ```
 
-Use one helper per batch. It sends its query and purpose to the provider and can consume quota outside Pi's cost display. Keep private local evidence out of the web query unless the user approves. Verify important findings against the linked sources. For iterative browsing, use `searchTools()` to find an installed search or fetch tool.
+Search uses provider quota outside Pi's cost display. Use one search per batch;
+keep private evidence local. Verify public URLs with `tools.web_fetch({ url })`.
+See [native web search](../skills/native-web-search/SKILL.md) for CLI fallback.
 
 ## What was validated
 

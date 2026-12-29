@@ -8,6 +8,7 @@ Inspired by the MIT-licensed [`bigboss2063/pi-clip`](https://github.com/bigboss2
 
 ```text
 /clip                         Pick a structural block from the last response
+/clip recent                  Search the last five assistant responses
 /clip code                    Copy/select a fenced code block
 /clip code 2                  Copy the second code block directly
 /clip table [N]               Copy a whole Markdown table
@@ -24,22 +25,21 @@ Inspired by the MIT-licensed [`bigboss2063/pi-clip`](https://github.com/bigboss2
 `response`.
 
 If `/clip` finds no code, table, list, or quote blocks, it copies the complete last
-response directly. With multiple blocks, Pi's built-in themed selector is used.
+response directly. Otherwise type to filter full text, use arrows to navigate,
+Enter to copy or Escape to cancel. Quotes come first, then code, tables, lists,
+responses and the last prompt. Each group shows newest blocks first and skips
+duplicate blocks. Tab switches between clean and raw Markdown quotes.
+Numbered commands retain their original ordering and raw contents.
 
 ## Differences from upstream
 
-This version is optimized for a small, auditable setup:
-
-- Uses Pi's built-in `select`, `input`, and `confirm` dialogs.
-- Has no custom overlay renderer, table cell grid, fuzzy filter, or visual line
-  window.
 - Copies tables whole; use `/clip lines` for a narrower selection.
 - Adds `/clip prompt`, which is useful for reusing coding requests.
 - Requires interactive confirmation before copying the full conversation.
 - Does not register `Ctrl+Shift+C`, avoiding conflicts with terminal/OS copy.
 - Has no external clipboard command or dependency.
 
-For searchable live previews, table cell/row/column selection, and a visual line
+For table cell/row/column selection, and a visual line
 range editor, the upstream `npm:@bigboss2063/pi-clip` is the better option. Do not
 load both because both register `/clip`.
 

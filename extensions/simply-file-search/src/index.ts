@@ -127,7 +127,6 @@ export default function simplyFileSearch(pi: ExtensionAPI) {
       promptGuidelines: [
         "Prefer simply_find over the built-in find tool for file discovery when simply_find is available; use find as the fallback.",
         "Avoid invoking find inside bash when simply_find is available. If file discovery must stay inside a compound shell command, use fd directly instead.",
-        "When codemode is available, batch independent read-only searches with Promise.allSettled and return only relevant structured files/matches. Dependent searches must wait for discovery results.",
       ],
       parameters: Type.Object({
         query: Type.Optional(
@@ -259,7 +258,9 @@ export default function simplyFileSearch(pi: ExtensionAPI) {
       promptGuidelines: [
         "Prefer simply_grep over the built-in grep tool for content search when simply_grep is available; use grep as the fallback.",
         "Avoid invoking grep inside bash when simply_grep is available. If content search must stay inside a compound shell command, use rg directly instead.",
-        "Codemode scripts receive structured matches (kind, path, line, byte column, text) and limit flags. Batch independent read-only searches and filter before returning text; match arrays can also contain context lines.",
+        "In codemode, batch independent simply_find/simply_grep searches with Promise.allSettled. Check failures, context lines and limits.",
+        "For large tool outputs, especially in codemode, return only relevant excerpts, counts and paths. Keep full logs out of context unless requested.",
+        "For edit, use recent file text and unique context. After a match failure, re-read the target before retrying. Check each mutation independently.",
       ],
       parameters: Type.Object({
         pattern: Type.String({
@@ -360,6 +361,7 @@ export default function simplyFileSearch(pi: ExtensionAPI) {
   pi.registerCommand("simply-file-search-health", {
     description: "Show which optional search binaries and tools are active",
     handler: async (_args, ctx) => {
+      if (ctx.hasUI) pi.events?.emit("session-insights:activation", "/simply-file-search-health");
       const status = (["fd", "rg", "fzf"] as const)
         .map((name) => `${name}: ${binaries[name] ?? "not found"}`)
         .join("\n");

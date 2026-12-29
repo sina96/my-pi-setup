@@ -9,6 +9,7 @@ export default function fileManager(pi: ExtensionAPI): void {
   pi.registerCommand("files", {
     description: "Browse files and content with fd, rg, and fzf",
     handler: async (_args, ctx) => {
+      if (ctx.hasUI) pi.events?.emit("session-insights:activation", "/files");
       if (ctx.mode !== "tui") {
         ctx.ui.notify("/files requires Pi's interactive TUI", "warning");
         return;

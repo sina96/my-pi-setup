@@ -5,6 +5,8 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 
+import { countdown, limits, type Limit } from "./limits.ts";
+
 export type Density = "minimal" | "balanced";
 
 interface StatuslineSettings {
@@ -36,6 +38,7 @@ interface StatuslineSnapshot {
   runtimes: RuntimeVersion[];
   thinkingLevel: string;
   usage: UsageTotals;
+  limits?: Limit[];
 }
 
 const SETTINGS_PATH = join(getAgentDir(), "minimal-statusline.json");
@@ -166,7 +169,8 @@ function contextSegment(theme: Theme, ctx: ExtensionContext): string {
     : percent !== null && percent !== undefined && percent >= 70
       ? "warning"
       : "success";
-  return theme.fg(color, percentText);
+  const hint = (usage?.tokens ?? 0) >= 150_000 ? theme.fg("warning", " · /new for next spec") : "";
+  return theme.fg(color, percentText) + hint;
 }
 
 function thinkingSegment(theme: Theme, level: string): string {
@@ -202,6 +206,12 @@ function rightSegment(
   const codemode = snapshot.codemode ?? "off";
   const codemodeLabel = codemode === "off" ? "codemode:off" : "codemode⚡";
   parts.push(theme.fg(codemode === "off" ? "dim" : "success", codemodeLabel));
+  for (const limit of snapshot.limits ?? []) {
+    if (limit.expires <= Date.now()) continue;
+    const color = limit.remaining < 20 ? "error" : limit.remaining <= 50 ? "warning" : "success";
+    const reset = !compact && density === "balanced" && limit.reset ? " ↻" + countdown(limit.reset) : "";
+    parts.push(theme.fg(color, `${limit.label} ${limit.remaining}%${reset}`));
+  }
   parts.push(contextSegment(theme, ctx));
   if (density === "balanced" && !compact) {
     parts.push(theme.fg("accent", `↑${formatTokens(snapshot.usage.input)}`) + theme.fg("dim", "/") + theme.fg("success", `↓${formatTokens(snapshot.usage.output)}`));
@@ -239,6 +249,34 @@ export default function minimalStatusline(pi: ExtensionAPI): void {
   };
   let requestRender: (() => void) | undefined;
 
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  function updateLimits(values: Limit[]) {
+    clearTimeout(timer);
+    const now = Date.now();
+    snapshot.limits = values.filter(item => item.expires > now);
+    if (snapshot.limits.length) {
+      const delay = Math.min(60000, ...snapshot.limits.map(item => item.expires - now));
+      timer = setTimeout(() => updateLimits(snapshot.limits ?? []), delay);
+      timer.unref();
+    }
+    requestRender?.();
+  }
+  function accept(values: Limit[]) {
+    if (!values.length) return;
+    const merged = new Map(snapshot.limits?.map(item => [item.label, item]));
+    for (const item of values) merged.set(item.label, item);
+    updateLimits([...merged.values()]);
+  }
+  pi.on("after_provider_response", (event, ctx) => {
+    accept(limits(ctx.model?.provider ?? "", event.headers));
+  });
+  pi.on("provider_stream_event", (event, ctx) => {
+    if (event.provider === "openai-codex" && event.provider === ctx.model?.provider &&
+        event.model === ctx.model.id && (event.data as { type?: string })?.type === "codex.rate_limits") {
+      accept(limits(event.provider, {}, event.data));
+    }
+  });
+
   function refresh(ctx: ExtensionContext): void {
     snapshot = {
       ...snapshot,
@@ -249,12 +287,19 @@ export default function minimalStatusline(pi: ExtensionAPI): void {
   }
 
   pi.registerCommand("statusline", {
-    description: "Choose a minimal or balanced native footer",
-    getArgumentCompletions: (prefix) => ["minimal", "balanced"]
+    description: "Choose footer density or inspect remaining provider limits",
+    getArgumentCompletions: (prefix) => ["minimal", "balanced", "limits"]
       .filter((density) => density.startsWith(prefix.trim().toLowerCase()))
       .map((density) => ({ value: density, label: density })),
     handler: async (args, ctx) => {
+      if (ctx.hasUI) pi.events?.emit("session-insights:activation", "/statusline");
       const requested = args.trim().toLowerCase();
+      if (requested === "limits") {
+        const lines = snapshot.limits?.filter(item => item.expires > Date.now()).map(item =>
+          `${item.label}: ${item.remaining}% remaining` + (item.reset ? ` · resets ${new Date(item.reset).toLocaleString()}` : ""));
+        ctx.ui.notify(lines?.join("\n") || "No recent subscription limits reported by this provider.", "info");
+        return;
+      }
       let density: Density | undefined = isDensity(requested) ? requested : undefined;
       if (!requested && ctx.hasUI) {
         const selected = await ctx.ui.select("Statusline density", [
@@ -264,7 +309,7 @@ export default function minimalStatusline(pi: ExtensionAPI): void {
         density = selected?.startsWith("minimal") ? "minimal" : selected?.startsWith("balanced") ? "balanced" : undefined;
       }
       if (!density) {
-        if (requested) ctx.ui.notify("Usage: /statusline [minimal|balanced]", "warning");
+        if (requested) ctx.ui.notify("Usage: /statusline [minimal|balanced|limits]", "warning");
         return;
       }
       settings = { density };
@@ -275,6 +320,7 @@ export default function minimalStatusline(pi: ExtensionAPI): void {
   });
 
   pi.on("session_start", (_event, ctx) => {
+    clearTimeout(timer);
     settings = loadSettings();
     snapshot = {
       project: basename(ctx.cwd) || ctx.cwd,
@@ -305,10 +351,11 @@ export default function minimalStatusline(pi: ExtensionAPI): void {
 
   pi.on("session_shutdown", (_event, ctx) => {
     requestRender = undefined;
+    clearTimeout(timer);
     if (ctx.mode === "tui") ctx.ui.setFooter(undefined);
   });
   pi.on("session_tree", (_event, ctx) => refresh(ctx));
-  pi.on("model_select", (_event, ctx) => refresh(ctx));
+  pi.on("model_select", (_event, ctx) => { updateLimits([]); refresh(ctx); });
   pi.on("thinking_level_select", (event) => {
     snapshot = { ...snapshot, thinkingLevel: event.level };
     requestRender?.();

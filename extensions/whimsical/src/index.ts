@@ -41,6 +41,7 @@ export default function whimsical(pi: ExtensionAPI) {
   pi.registerCommand("whimsy", {
     description: "Toggle playful working messages for this session",
     handler: async (args, ctx) => {
+      if (ctx.hasUI) pi.events?.emit("session-insights:activation", "/whimsy");
       const action = args.trim().toLowerCase();
       if (action === "on") enabled = true;
       else if (action === "off") enabled = false;

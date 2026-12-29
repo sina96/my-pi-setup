@@ -45,6 +45,7 @@ export default function compactDiff(pi: ExtensionAPI): void {
   pi.registerCommand("diff", {
     description: "Open a compact Git diff popup (/diff [git diff args])",
     handler: async (args, ctx) => {
+      if (ctx.hasUI) pi.events?.emit("session-insights:activation", "/diff");
       if (ctx.mode !== "tui") {
         ctx.ui.notify("/diff requires Pi's interactive TUI", "warning");
         return;

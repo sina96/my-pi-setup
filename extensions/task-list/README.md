@@ -9,13 +9,13 @@ Inspired by:
 - Pi's built-in stateful todo extension example
 
 This version deliberately stays small: no files, task dependencies, assignment,
-localization, or configuration layer. State is stored in tool-result snapshots,
+localization, or configuration layer. State is stored in direct tool results or branch-local custom entries,
 so it follows the current session branch and survives resume, `/reload`, tree
 navigation, and compaction.
 
 ## Behavior
 
-For work with at least three concrete steps, the tool guidance asks the model to:
+For substantial multi-stage work, the tool guidance asks the model to:
 
 1. Create the ordered list before implementation.
 2. Keep exactly one item `in_progress`.
@@ -37,7 +37,9 @@ and then hides automatically without clearing the persisted task state. Running
 /tasks clear   Clear the list after confirmation
 ```
 
-The model-facing tool supports `set`, `add`, `update`, `list`, and `clear`. It remains a direct model-only tool rather than a codemode-callable tool: Pi does not persist nested tool result snapshots, and task state must survive resume and branching.
+The model-facing tool supports `set`, `advance`, `add`, `update`, `list`, and `clear`. Pass `startFirst: true` to `set` to activate #1 (otherwise all start pending). After verification, `advance` with the active `id` completes that task and starts the first pending task in list order. Stale IDs fail without changing state. Call directly or await `tools.task_list(...)` inside an existing Codemode script.
+Sequence updates after verification, not in parallel with it. Nested changes
+are persisted immediately, even if a later statement in the script fails.
 Mutation results return a compact progress summary instead of repeating every
 task into model context; `list` returns the full text only when needed.
 

@@ -1,5 +1,7 @@
 # rpiv-web-tools
 
+This is an alternative to the bundled native-web extension. Disable native-web before loading it; both register the same tool names.
+
 Optional upstream package for adding web search and page fetch to Pi.
 
 - Package: [`@juicesharp/rpiv-web-tools`](https://www.npmjs.com/package/@juicesharp/rpiv-web-tools)

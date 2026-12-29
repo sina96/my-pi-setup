@@ -12,7 +12,7 @@ export interface TaskItem {
 
 export interface TaskListDetails {
   version: 1;
-  action: "set" | "add" | "update" | "list" | "clear";
+  action: "set" | "advance" | "add" | "update" | "list" | "clear";
   tasks: TaskItem[];
   nextId: number;
   /** Absolute time when an all-completed widget should disappear. */
@@ -28,9 +28,10 @@ const MAX_WIDGET_TASKS = 8;
 export const COMPLETED_HIDE_DELAY_MS = 60_000;
 
 const TaskListSchema = Type.Object({
-  action: Type.Enum(["set", "add", "update", "list", "clear"] as const, {
+  action: Type.Enum(["set", "advance", "add", "update", "list", "clear"] as const, {
     description: "Operation to perform", type: "string",
   }),
+  startFirst: Type.Optional(Type.Boolean({ description: "Start task #1 immediately on set" })),
   tasks: Type.Optional(Type.Array(Type.String({ maxLength: MAX_TEXT_LENGTH }), {
     minItems: 1,
     maxItems: MAX_TASKS,
@@ -40,7 +41,7 @@ const TaskListSchema = Type.Object({
     maxLength: MAX_TEXT_LENGTH,
     description: "Task text for add, or replacement text for update",
   })),
-  id: Type.Optional(Type.Integer({ minimum: 1, description: "Task id for update" })),
+  id: Type.Optional(Type.Integer({ minimum: 1, description: "Task id for update or active id for advance" })),
   status: Type.Optional(Type.Enum(["pending", "in_progress", "completed"] as const, {
     description: "New task status for update", type: "string",
   })),
@@ -271,15 +272,12 @@ export default function taskListExtension(pi: ExtensionAPI): void {
   pi.registerTool({
     name: TOOL_NAME,
     label: "Task List",
-    description: "Create and maintain the visible task list for the current multi-step job. Actions: set (replace with an ordered string list), add (text), update (id plus status and/or text), list, clear.",
-    exposure: "model-only",
+    description: "Set a visible task list, advance the active id, add (text), update (id plus status and/or text), list or clear.",
+    exposure: "direct",
     promptSnippet: "Track multi-step work in a task list that is visible above the editor",
     promptGuidelines: [
-      "Use task_list for non-trivial work with 3 or more concrete steps; call set before implementation so the user can see the plan.",
-      "Keep task_list accurate as work proceeds: mark exactly one task in_progress before working on it, then mark it completed immediately after it is verified.",
-      "Do not mark a task completed while its implementation or verification is incomplete; update the list when scope changes.",
-      "A task list does not create a /goal. When all tasks are complete, report the result normally; call finish_goal only when an active /goal explicitly exists.",
-      "Skip task_list for one-step fixes, quick answers, and purely conversational requests.",
+      "Use task_list for substantial multi-stage work where progress helps. Skip routine changes. Start with set and startFirst: true before implementation.",
+      "After verification, advance task_list by active id. When already using codemode, await tools.task_list alongside related work in sequence, not in parallel. A task list is not a /goal.",
     ],
     parameters: TaskListSchema,
     renderCall(args, theme) {
@@ -290,15 +288,30 @@ export default function taskListExtension(pi: ExtensionAPI): void {
       return new Text(theme.fg("muted", compactResultLine(result.details as Partial<TaskListDetails> | undefined)), 0, 0);
     },
 
-    async execute(_toolCallId, params: TaskListInput, _signal, _onUpdate, ctx) {
+    async execute(toolCallId, params: TaskListInput, signal, _onUpdate, ctx) {
+      signal?.throwIfAborted();
       let message: string;
       switch (params.action) {
         case "set": {
           if (!params.tasks) throw new Error("tasks is required for set");
           const values = params.tasks.map(cleanText);
-          tasks = values.map((text, index) => ({ id: index + 1, text, status: "pending" }));
+          tasks = values.map((text, index) => ({
+            id: index + 1, text, status: params.startFirst && index === 0 ? "in_progress" : "pending",
+          }));
           nextId = tasks.length + 1;
           message = `Set ${tasks.length} tasks.`;
+          break;
+        }
+        case "advance": {
+          if (params.id === undefined) throw new Error("id is required for advance");
+          const updated = cloneTasks(tasks);
+          const active = updated.find((task) => task.status === "in_progress");
+          if (active?.id !== params.id) throw new Error(`Task #${params.id} is not active`);
+          active.status = "completed";
+          const next = updated.find((task) => task.status === "pending");
+          if (next) next.status = "in_progress";
+          tasks = updated;
+          message = `Completed #${params.id}${next ? `; started #${next.id}` : ""}.`;
           break;
         }
         case "add": {
@@ -351,6 +364,9 @@ export default function taskListExtension(pi: ExtensionAPI): void {
       if (params.action !== "list") revealWidget();
       publish(ctx);
       const details = snapshot(params.action);
+      // Pi assigns nested calls <parent id>/<n>. Their result details never
+      // reach the branch, even on success. Persist before the script continues.
+      if (params.action !== "list" && /\/\d+$/.test(toolCallId)) pi.appendEntry(STATE_TYPE, details);
       return {
         content: [{ type: "text" as const, text: params.action === "list" ? message : `${message}\n${compactState(tasks)}` }],
         details,
@@ -364,6 +380,7 @@ export default function taskListExtension(pi: ExtensionAPI): void {
       ? [{ value: "clear", label: "clear", description: "Clear the task list" }]
       : null,
     handler: async (args, ctx) => {
+      if (ctx.hasUI) pi.events?.emit("session-insights:activation", "/tasks");
       if (args.trim().toLowerCase() === "clear") {
         if (tasks.length === 0) {
           ctx.ui.notify("No tasks to clear", "info");
