@@ -96,11 +96,15 @@ test("minimal footer omits provider, Node, and token totals but preserves thinki
 });
 
 test("footer prioritizes right-side Pi state within narrow terminal widths", () => {
-  const ctx = context();
+  const ctx = context({ getContextUsage: () => ({ tokens: 150000, percent: 55 }) });
   const line = renderStatusline(
     theme,
     ctx,
-    { project: "a-very-long-project-name", runtimes: [{ icon: "", name: "Node", version: "v22.20.0" }], thinkingLevel: "high", usage: summarizeUsage(ctx) },
+    {
+      project: "a-very-long-project-name", runtimes: [{ icon: "", name: "Node", version: "v22.20.0" }],
+      thinkingLevel: "high", usage: summarizeUsage(ctx),
+      limits: ["5h", "7d"].map(label => ({ label, remaining: 72, expires: Date.now() + 60000 })),
+    },
     "a-very-long-branch-name",
     "balanced",
     42,
@@ -108,7 +112,7 @@ test("footer prioritizes right-side Pi state within narrow terminal widths", () 
 
   assert.ok(visibleWidth(line) <= 42);
   assert.match(line, /◆ high/);
-  assert.match(line, /\$0\.020/);
+  assert.match(line, /55%.*\$0\.020/);
 });
 
 test("detects declared polyglot toolchains and Node lockfile projects", () => {

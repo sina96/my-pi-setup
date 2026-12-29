@@ -1,5 +1,5 @@
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { matchesKey, truncateToWidth } from "@earendil-works/pi-tui";
+import { decodePrintableKey, matchesKey, truncateToWidth } from "@earendil-works/pi-tui";
 
 export type BlockKind = "code" | "table" | "list" | "quote";
 
@@ -158,8 +158,11 @@ export async function pick(items: Choice[], ctx: ExtensionContext): Promise<Choi
         else if (matchesKey(data, "tab")) raw = !raw;
         else {
           if (matchesKey(data, "backspace")) query = Array.from(query).slice(0, -1).join("");
-          else if (data && !/[\x00-\x1f\x7f-\x9f]/.test(data)) query = (query + data).slice(0, 100);
-          else return;
+          else {
+            const text = decodePrintableKey(data) ?? data;
+            if (!text || /[\x00-\x1f\x7f-\x9f]/.test(text)) return;
+            query = (query + text).slice(0, 100);
+          }
           const needle = query.toLowerCase();
           filtered = rows.filter(({item, label}) => (item.kind + " " + label + " " + item.content).toLowerCase().includes(needle));
           selected = 0;

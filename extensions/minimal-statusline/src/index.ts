@@ -160,7 +160,7 @@ export function summarizeUsage(ctx: Pick<ExtensionContext, "sessionManager">): U
   return totals;
 }
 
-function contextSegment(theme: Theme, ctx: ExtensionContext): string {
+function contextSegment(theme: Theme, ctx: ExtensionContext, compact: boolean): string {
   const usage = ctx.getContextUsage();
   const percent = usage?.percent;
   const percentText = percent === null || percent === undefined ? "?%" : `${Math.round(percent)}%`;
@@ -169,7 +169,7 @@ function contextSegment(theme: Theme, ctx: ExtensionContext): string {
     : percent !== null && percent !== undefined && percent >= 70
       ? "warning"
       : "success";
-  const hint = (usage?.tokens ?? 0) >= 150_000 ? theme.fg("warning", " · /new for next spec") : "";
+  const hint = !compact && (usage?.tokens ?? 0) >= 150_000 ? theme.fg("warning", " · /new for next spec") : "";
   return theme.fg(color, percentText) + hint;
 }
 
@@ -206,13 +206,13 @@ function rightSegment(
   const codemode = snapshot.codemode ?? "off";
   const codemodeLabel = codemode === "off" ? "codemode:off" : "codemode⚡";
   parts.push(theme.fg(codemode === "off" ? "dim" : "success", codemodeLabel));
-  for (const limit of snapshot.limits ?? []) {
+  for (const limit of compact ? [] : snapshot.limits ?? []) {
     if (limit.expires <= Date.now()) continue;
     const color = limit.remaining < 20 ? "error" : limit.remaining <= 50 ? "warning" : "success";
-    const reset = !compact && density === "balanced" && limit.reset ? " ↻" + countdown(limit.reset) : "";
+    const reset = density === "balanced" && limit.reset ? " ↻" + countdown(limit.reset) : "";
     parts.push(theme.fg(color, `${limit.label} ${limit.remaining}%${reset}`));
   }
-  parts.push(contextSegment(theme, ctx));
+  parts.push(contextSegment(theme, ctx, compact));
   if (density === "balanced" && !compact) {
     parts.push(theme.fg("accent", `↑${formatTokens(snapshot.usage.input)}`) + theme.fg("dim", "/") + theme.fg("success", `↓${formatTokens(snapshot.usage.output)}`));
   }

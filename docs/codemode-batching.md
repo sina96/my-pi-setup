@@ -111,7 +111,9 @@ const [local, web] = await Promise.allSettled([
   tools.web_search({ query: "Pi codemode tool output schemas", maxSources: 4 }),
 ]);
 return {
-  local: local.status === "fulfilled" ? local.value.matches : String(local.reason),
+  local: local.status === "fulfilled"
+    ? { matches: local.value.matches, truncated: local.value.truncated, limitReached: local.value.limitReached }
+    : String(local.reason),
   web: web.status === "fulfilled" ? web.value : String(web.reason),
 };
 ```

@@ -93,6 +93,19 @@ test("registered task_list parameters accept only known actions and statuses", (
   assert.equal(Check(tool.parameters, { action: "update", id: 1, status: "done" }), false);
 });
 
+test("aborted nested advance neither changes nor persists task state", async () => {
+  const h = harness();
+  const initial = await execute(h, { action: "set", tasks: ["A", "B"], startFirst: true });
+  const advance = (signal: AbortSignal) =>
+    h.tools.get("task_list").execute("parent/1", { action: "advance", id: 1 }, signal, undefined, h.ctx);
+  await assert.rejects(advance(AbortSignal.abort()), { name: "AbortError" });
+  assert.deepEqual((await execute(h, { action: "list" })).details.tasks, initial.details.tasks);
+  assert.equal(h.entries.length, 0);
+  const result = await advance(new AbortController().signal);
+  assert.equal(result.details.tasks[1].status, "in_progress");
+  assert.deepEqual(h.entries, [["simply-task-list-state", result.details]]);
+});
+
 test("advance requires the current id and starts only pending tasks", async () => {
   const h = harness();
   const set = { action: "set", tasks: ["A", "B", "C"], startFirst: true };

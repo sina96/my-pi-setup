@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { EventEmitter } from "node:events";
+import themePicker from "../theme-picker/src/index.ts";
+import tokenOptimizer from "../token-optimizer/src/index.ts";
+import whimsical from "../whimsical/src/index.ts";
 import taskList from "../task-list/src/index.ts";
 import { renderInsightsPopup } from "./src/view.ts";
 import { trackActions } from "./src/actions.ts";
@@ -8,6 +11,25 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ACTIVATION, aggregate, scanSessions, usageParts } from "./src/scan.ts";
+
+test("rejected interactive actions emit only fixed names; headless attempts do not count", async () => {
+  const events: unknown[][] = [];
+  const commands = new Map<string, Function>();
+  const pi = {
+    on() {},
+    events: { emit: (...args: unknown[]) => events.push(args) },
+    registerCommand(name: string, command: { handler: Function }) { commands.set(name, command.handler); },
+  };
+  for (const register of [themePicker, tokenOptimizer, whimsical.default]) register(pi as never);
+  const ui = { getAllThemes: () => [], theme: { name: "dark" }, notify() {} };
+  for (const name of ["theme", "tokens", "whimsy"]) {
+    const handler = commands.get(name)!;
+    await handler("invalid", { hasUI: false, mode: "print", ui });
+    assert.deepEqual(events, []);
+    await handler("invalid", { hasUI: true, mode: "rpc", ui });
+    assert.deepEqual(events.splice(0), [["session-insights:activation", "/" + name]]);
+  }
+});
 
 test("interactive /tasks records only its action, never arguments or headless calls", async () => {
   const events = new EventEmitter();

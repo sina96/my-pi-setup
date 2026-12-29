@@ -89,7 +89,8 @@ or unpriced models may report zero.
 
 The Cost tab groups assistant turns by input plus cache reads and writes,
 excluding generated tokens from the size calculation. Upper bounds are inclusive;
-missing or zero input counts appear under Unknown. Shares use assistant cost only.
+Unknown means the combined prompt count (`input + cacheRead + cacheWrite`)
+is missing or zero. Shares use assistant cost only.
 Other recorded costs (such as compaction) appear separately. These estimates
 are neither subscription charges nor measurements of remaining quota.
 
