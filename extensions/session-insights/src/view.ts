@@ -15,6 +15,9 @@ const VIEWS: Array<[InsightsView, string]> = [
   ["projects", "Projects"],
   ["tools", "Tools"],
   ["context", "Context"],
+  ["friction", "Friction"],
+  ["actions", "Actions"],
+  ["cost", "Cost"],
 ];
 
 export function formatCount(value: number): string {
@@ -61,10 +64,13 @@ function sparkline(values: number[], width: number, theme: Theme): string {
   }).join("");
 }
 
-function tabBar(active: InsightsView, theme: Theme): string {
-  return VIEWS.map(([view, label], index) => view === active
-    ? theme.bg("selectedBg", theme.fg("accent", theme.bold(` ${index + 1}:${label} `)))
-    : theme.fg("dim", ` ${index + 1}:${label} `)).join(" ");
+function tabBar(active: InsightsView, theme: Theme, width: number): string {
+  const tabs = VIEWS.map(([view, label], index) => {
+    const text = `${index + 1}:${label}`;
+    return view === active ? theme.bg("selectedBg", theme.fg("accent", theme.bold(text))) : theme.fg("dim", text);
+  });
+  const bar = tabs.join(" ");
+  return visibleWidth(bar) <= width ? bar : tabs[VIEWS.findIndex(([view]) => view === active)]!;
 }
 
 function metricRows(aggregate: Aggregate, width: number, theme: Theme): string[] {
@@ -107,18 +113,65 @@ function overview(aggregate: Aggregate, width: number, theme: Theme): string[] {
   ];
 }
 
+export function costLines(stats: Aggregate): string[] {
+  const total = stats.contextCosts.reduce((sum, row) => sum + row.cost, 0);
+  const lines = ["Prompt size    Turns   Est. cost    Share   Per turn"];
+  for (const { band, turns, cost } of stats.contextCosts) {
+    const share = total > 0 ? (100 * cost / total).toFixed(1) + "%" : "—";
+    lines.push(fit(band, 12) + fit(formatCount(turns), 8, true) + fit(formatCost(cost), 12, true)
+      + fit(share, 9, true) + fit(turns ? formatCost(cost / turns) : "—", 11, true));
+  }
+  lines.push("", "Assistant turns · input + cache read/write",
+    "Estimates, not subscription charges or quota.");
+  const other = stats.usage.cost - total;
+  if (other > 0.00001) lines.push("Other usage outside these bands: " + formatCost(other));
+  return lines;
+}
+
+export function actionLines(stats: Aggregate): string[] {
+  const lines = ["Interactive action            Uses  Sessions"];
+  for (const { name, calls, sessions } of stats.activations) {
+    lines.push(fit(name, 27) + String(calls).padStart(7) + String(sessions).padStart(10));
+  }
+  if (!stats.activations.length) lines.push("No recorded activations in this range.");
+  return lines;
+}
+
+export function toolLines(stats: Aggregate, friction: boolean): string[] {
+  const lines = friction
+    ? ["Tool                Errors     Rate  Repeat Recovered"]
+    : ["Tool                 Calls  Direct  Nested  Sessions  Share"];
+  const rows = friction
+    ? stats.tools.filter(t => t.errors).sort((a, b) => b.errors - a.errors)
+    : stats.tools;
+  for (const t of rows) {
+    const rate = (100 * t.errors / Math.max(1, t.calls - t.unfinished)).toFixed(1) + "%";
+    const cells = friction ? [t.errors, rate, t.repeated, t.recovered]
+      : [t.calls, t.calls - t.nested, t.nested, t.sessions];
+    const share = friction ? "" : ((100 * t.calls / Math.max(1, stats.toolCalls)).toFixed(1) + "%").padStart(7);
+    lines.push(fit(t.name, 20) + cells.map((n, i) => String(n).padStart([7, 8, 8, 10][i]!)).join("") + share);
+  }
+  if (!rows.length) lines.push(friction ? "No recorded errors." : "No recorded calls.");
+  if (friction) {
+    lines.push("", "Retry estimate: same tool and path/command if known,",
+      "within 6 results before the next user message.");
+  }
+  const unfinished = stats.tools.reduce((sum, t) => sum + t.unfinished, 0);
+  if (stats.incompleteBatches || unfinished) {
+    lines.push(`Incomplete batches: ${stats.incompleteBatches} · unfinished: ${unfinished}`);
+  }
+  return lines;
+}
+
 function table(
   rows: MetricRow[],
-  view: "models" | "projects" | "tools",
+  view: "models" | "projects",
   width: number,
   theme: Theme,
   scrollOffset: number,
 ): string[] {
-  const value = view === "tools" ? (row: MetricRow) => row.calls : (row: MetricRow) => row.tokens;
-  const total = view === "tools"
-    ? rows.reduce((sum, row) => sum + row.calls, 0)
-    : rows.reduce((sum, row) => sum + row.tokens, 0);
-  const valueLabel = view === "tools" ? "calls" : "tokens";
+  const total = rows.reduce((sum, row) => sum + row.tokens, 0);
+  const valueLabel = "tokens";
   const visibleRows = 12;
   const maxOffset = Math.max(0, rows.length - visibleRows);
   const offset = Math.min(scrollOffset, maxOffset);
@@ -130,7 +183,7 @@ function table(
     theme.fg("borderMuted", "─".repeat(Math.max(0, width))),
   ];
   for (const row of rows.slice(offset, offset + visibleRows)) {
-    const amount = value(row);
+    const amount = row.tokens;
     const share = total > 0 ? `${Math.round((amount / total) * 100)}%` : "0%";
     const name = view === "projects" ? shortPath(row.name) : row.name;
     lines.push(
@@ -206,9 +259,13 @@ function contextView(context: ContextInsight, width: number, theme: Theme): stri
   return lines;
 }
 
+function scrollReport(lines: string[], offset: number): string[] {
+  const start = Math.min(offset, Math.max(0, lines.length - 13));
+  return [lines[0]!, ...lines.slice(start + 1, start + 13)];
+}
+
 export function renderInsightsPopup(
   aggregate: Aggregate,
-  rangeIndex: number,
   view: InsightsView,
   width: number,
   theme: Theme,
@@ -222,19 +279,23 @@ export function renderInsightsPopup(
     ? overview(aggregate, innerWidth - 2, theme)
     : view === "context"
       ? contextView(context, innerWidth - 2, theme)
-      : table(aggregate[view], view, innerWidth - 2, theme, scrollOffset);
-  const days = [7, 30, 90][rangeIndex];
+      : view === "cost" ? costLines(aggregate)
+      : view === "actions" ? scrollReport(actionLines(aggregate), scrollOffset)
+      : view === "tools" || view === "friction"
+        ? scrollReport(toolLines(aggregate, view === "friction"), scrollOffset)
+        : table(aggregate[view], view, innerWidth - 2, theme, scrollOffset);
+  const days = aggregate.days;
   const title = `${theme.fg("accent", theme.bold("Pi Insights"))} ${theme.fg("dim", "· local session analytics")}`;
   const range = theme.fg("muted", view === "context" ? "Current session" : `Last ${days} days`);
   const titleGap = " ".repeat(Math.max(1, innerWidth - visibleWidth(title) - visibleWidth(range) - 2));
   const lines = [
     border(`╭${"─".repeat(innerWidth)}╮`),
     row(`${title}${titleGap}${range}`),
-    row(tabBar(view, theme)),
+    row(tabBar(view, theme, innerWidth - 1)),
     border(`├${"─".repeat(innerWidth)}┤`),
     ...body.map((line) => row(line)),
     border(`├${"─".repeat(innerWidth)}┤`),
-    row(theme.fg("dim", "q/Esc close · Tab/Shift+Tab tabs · ←/→ range · ↑/↓ scroll · 1-5 jump · r refresh")),
+    row(theme.fg("dim", "q/Esc close · Tab tabs · ←/→ range · ↑/↓ scroll · 1-8 jump · r refresh")),
     border(`╰${"─".repeat(innerWidth)}╯`),
   ];
   return lines.map((line) => truncateToWidth(line, width, ""));

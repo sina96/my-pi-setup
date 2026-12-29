@@ -206,6 +206,7 @@ export default function tokenOptimizer(pi: ExtensionAPI): void {
   pi.registerCommand("tokens", {
     description: "Configure session-scoped output and tool token optimization",
     handler: async (_args, ctx) => {
+      if (ctx.hasUI) pi.events?.emit("session-insights:activation", "/tokens");
       if (ctx.mode !== "tui") {
         ctx.ui.notify("/tokens requires interactive mode", "warning");
         return;

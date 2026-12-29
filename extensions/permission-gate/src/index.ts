@@ -511,6 +511,7 @@ export default function permissionGate(pi: ExtensionAPI) {
     description:
       "Manage permission-gate rules, approvals, and session yolo mode",
     handler: async (args, ctx) => {
+      if (ctx.hasUI) pi.events?.emit("session-insights:activation", "/permission-gate");
       const input = args.trim();
       const [rawAction = "status", ...restParts] = input.split(/\s+/);
       const action = rawAction.toLowerCase();

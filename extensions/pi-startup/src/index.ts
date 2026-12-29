@@ -97,6 +97,7 @@ export default function piStartup(pi: ExtensionAPI) {
   pi.registerCommand("pi-startup-refresh", {
     description: "Refresh the Pi startup resource counts",
     handler: async (_args, ctx) => {
+      if (ctx.hasUI) pi.events?.emit("session-insights:activation", "/pi-startup-refresh");
       activeContext = ctx;
       await refresh(true);
       ctx.ui.notify("Pi startup counts refreshed", "info");
@@ -106,6 +107,7 @@ export default function piStartup(pi: ExtensionAPI) {
   pi.registerCommand("builtin-header", {
     description: "Restore Pi's built-in startup header for this session",
     handler: async (_args, ctx) => {
+      if (ctx.hasUI) pi.events?.emit("session-insights:activation", "/builtin-header");
       ctx.ui.setHeader(undefined);
       ctx.ui.notify("Built-in header restored", "info");
     },

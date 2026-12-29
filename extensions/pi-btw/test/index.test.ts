@@ -170,7 +170,9 @@ async function createHarness(
   const sentMessages: Array<{ message: any; options: any }> = [];
   const timers: Array<ReturnType<typeof setInterval>> = [];
   const originalSetInterval = globalThis.setInterval;
+  const events: unknown[][] = [];
   const pi = {
+    events: { emit: (...args: unknown[]) => events.push(args) },
     registerCommand(name: string, command: Command) {
       commands.set(name, command);
     },
@@ -218,6 +220,7 @@ async function createHarness(
   return {
     commands,
     handlers,
+    events,
     execCalls,
     sentUserMessages,
     sentMessages,
@@ -711,6 +714,7 @@ test("child submits the auto-submit draft via the launch-draft sentinel, not ses
       // performs the one-shot submit.
       const notifications: Array<{ message: string; type: string }> = [];
       const commandCtx = {
+        hasUI: true,
         sessionManager: { getEntries: () => [], getLeafId: () => null },
         ui: {
           notify: (message: string, type: string) =>
@@ -724,6 +728,9 @@ test("child submits the auto-submit draft via the launch-draft sentinel, not ses
       // One-shot: a replay must not re-submit the draft.
       await harness.commands.get("btw")?.handler("--launch-draft", commandCtx);
       assert.deepEqual(harness.sentUserMessages, ["submit this"]);
+      assert.deepEqual(harness.events, []);
+      await harness.commands.get("btw")?.handler("help", commandCtx);
+      assert.deepEqual(harness.events, [["session-insights:activation", "/btw"]]);
     },
   );
 });

@@ -1,5 +1,5 @@
 // Inspired by and substantially simplified from bigboss2063/pi-clip.
-// Local changes: built-in dialogs, no shortcut, whole-table copies, prompt copy, and guarded conversation copy.
+// Local changes: searchable picker, no shortcut, whole-table copies, prompt copy, and guarded conversation copy.
 import {
   copyToClipboard,
   type ExtensionAPI,
@@ -7,13 +7,7 @@ import {
   type SessionEntry,
 } from "@earendil-works/pi-coding-agent";
 
-type BlockKind = "code" | "table" | "list" | "quote";
-
-interface Block {
-  kind: BlockKind;
-  content: string;
-  language?: string;
-}
+import { choices, cleanQuote, extractBlocks, pick, type Block, type BlockKind } from "./picker.ts";
 
 function textContent(content: unknown): string {
   if (typeof content === "string") return content;
@@ -47,94 +41,6 @@ function conversation(entries: SessionEntry[]): string {
   return sections.join("\n\n---\n\n");
 }
 
-function tableRow(line: string): string[] {
-  return line.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map((cell) => cell.trim());
-}
-
-function tableSeparator(line: string): boolean {
-  const cells = tableRow(line);
-  return cells.length > 0 && cells.every((cell) => /^:?-{3,}:?$/.test(cell));
-}
-
-function listStart(line: string): boolean {
-  return /^\s*(?:[-*+]\s+|\d+[.)]\s+)/.test(line);
-}
-
-function extractBlocks(text: string): Block[] {
-  const lines = text.split("\n");
-  const blocks: Block[] = [];
-  let index = 0;
-
-  while (index < lines.length) {
-    const line = lines[index] ?? "";
-    const fence = /^\s*(`{3,}|~{3,})(.*)$/.exec(line);
-    if (fence) {
-      const marker = fence[1][0];
-      const length = fence[1].length;
-      const closing = new RegExp(`^\\s*${marker === "`" ? "`" : "~"}{${length},}\\s*$`);
-      const start = index + 1;
-      let end = start;
-      while (end < lines.length && !closing.test(lines[end])) end += 1;
-      blocks.push({ kind: "code", content: lines.slice(start, end).join("\n"), language: fence[2].trim() || "text" });
-      index = end < lines.length ? end + 1 : end;
-      continue;
-    }
-
-    if (line.trim().startsWith("|") && line.trim().endsWith("|")) {
-      let end = index + 1;
-      while (end < lines.length && lines[end].trim().startsWith("|") && lines[end].trim().endsWith("|")) end += 1;
-      if (end - index >= 2 && tableSeparator(lines[index + 1] ?? "")) {
-        blocks.push({ kind: "table", content: lines.slice(index, end).join("\n") });
-        index = end;
-        continue;
-      }
-    }
-
-    if (listStart(line)) {
-      const start = index;
-      let end = index + 1;
-      while (end < lines.length) {
-        const current = lines[end];
-        if (listStart(current) || /^\s+\S/.test(current)) {
-          end += 1;
-          continue;
-        }
-        if (!current.trim() && end + 1 < lines.length && (listStart(lines[end + 1]) || /^\s+\S/.test(lines[end + 1]))) {
-          end += 1;
-          continue;
-        }
-        break;
-      }
-      blocks.push({ kind: "list", content: lines.slice(start, end).join("\n").trimEnd() });
-      index = end;
-      continue;
-    }
-
-    if (/^\s{0,3}>/.test(line)) {
-      const start = index;
-      let end = index + 1;
-      while (end < lines.length && /^\s{0,3}>/.test(lines[end])) end += 1;
-      blocks.push({ kind: "quote", content: lines.slice(start, end).join("\n") });
-      index = end;
-      continue;
-    }
-
-    index += 1;
-  }
-
-  return blocks;
-}
-
-function preview(text: string, length = 58): string {
-  const first = text.split("\n").find((line) => line.trim())?.trim() ?? "(empty)";
-  return first.length > length ? `${first.slice(0, length - 1)}…` : first;
-}
-
-function blockLabel(block: Block, index: number): string {
-  const detail = block.kind === "code" ? `:${block.language}` : "";
-  return `${index + 1}. [${block.kind}${detail}] ${preview(block.content)}`;
-}
-
 async function copy(text: string, label: string, ctx: ExtensionContext): Promise<void> {
   try {
     await copyToClipboard(text);
@@ -143,19 +49,6 @@ async function copy(text: string, label: string, ctx: ExtensionContext): Promise
   } catch (error) {
     ctx.ui.notify(`Clipboard copy failed: ${error instanceof Error ? error.message : String(error)}`, "error");
   }
-}
-
-async function chooseBlock(blocks: Block[], title: string, ctx: ExtensionContext): Promise<Block | undefined> {
-  if (blocks.length === 0) return undefined;
-  if (blocks.length === 1) return blocks[0];
-  if (ctx.mode !== "tui") {
-    ctx.ui.notify(`${title} selection requires interactive mode; specify an item number`, "warning");
-    return undefined;
-  }
-  const labels = blocks.map(blockLabel);
-  const choice = await ctx.ui.select(title, labels);
-  const index = choice ? labels.indexOf(choice) : -1;
-  return index >= 0 ? blocks[index] : undefined;
 }
 
 function parseIndex(value: string, count: number): number | undefined {
@@ -180,11 +73,12 @@ export default function piClip(pi: ExtensionAPI) {
   pi.registerCommand("clip", {
     description: "Copy a precise part of the last response: code, table, list, quote, lines, prompt, or conversation",
     getArgumentCompletions: (prefix) => {
-      const commands = ["code", "table", "list", "quote", "lines", "response", "prompt", "conversation"];
+      const commands = ["recent", "code", "table", "list", "quote", "lines", "response", "prompt", "conversation"];
       const matches = commands.filter((command) => command.startsWith(prefix.toLowerCase()));
       return matches.length ? matches.map((command) => ({ value: command, label: command })) : null;
     },
     handler: async (args, ctx) => {
+      if (ctx.hasUI) pi.events?.emit("session-insights:activation", "/clip");
       const entries = ctx.sessionManager.getBranch();
       const tokens = args.trim().split(/\s+/).filter(Boolean);
       const command = tokens[0]?.toLowerCase() ?? "";
@@ -239,27 +133,28 @@ export default function piClip(pi: ExtensionAPI) {
       }
 
       const blocks = extractBlocks(response);
-      if (!command) {
-        if (blocks.length === 0) {
-          await copy(response, "last response", ctx);
-          return;
-        }
-        const choices = [...blocks.map(blockLabel), `${blocks.length + 1}. [response] Full raw response`];
+      if (!command || command === "recent") {
+        if (!command && !blocks.length) return copy(response, "last response", ctx);
         if (ctx.mode !== "tui") {
-          ctx.ui.notify("The block picker requires interactive mode; use /clip response or /clip <type> <number>", "warning");
+          ctx.ui.notify("The picker requires interactive mode; use /clip response or /clip <type> <number>", "warning");
           return;
         }
-        const choice = await ctx.ui.select("Copy from last response", choices);
-        const selected = choice ? choices.indexOf(choice) : -1;
-        if (selected < 0) return;
-        if (selected === blocks.length) await copy(response, "last response", ctx);
-        else await copy(blocks[selected].content, `${blocks[selected].kind} block`, ctx);
+        const responses = [response];
+        if (command === "recent") {
+          responses.length = 0;
+          for (let i = entries.length - 1; i >= 0 && responses.length < 5; i--) {
+            const text = latestText([entries[i]], "assistant");
+            if (text) responses.push(text);
+          }
+        }
+        const item = await pick(choices(responses, latestText(entries, "user")), ctx);
+        if (item) await copy(item.content, item.kind, ctx);
         return;
       }
 
       const kind = command as BlockKind;
       if (!["code", "table", "list", "quote"].includes(kind)) {
-        ctx.ui.notify("Usage: /clip [code|table|list|quote|lines|response|prompt|conversation] [number]", "warning");
+        ctx.ui.notify("Usage: /clip [recent|code|table|list|quote|lines|response|prompt|conversation] [number]", "warning");
         return;
       }
       const matching = blocks.filter((block) => block.kind === kind);
@@ -275,7 +170,14 @@ export default function piClip(pi: ExtensionAPI) {
           return;
         }
         selected = matching[index];
-      } else selected = await chooseBlock(matching, `Copy ${kind} block`, ctx);
+      } else if (matching.length === 1) {
+        const block = matching[0];
+        selected = kind === "quote" ? { ...block, content: cleanQuote(block.content) } : block;
+      } else if (ctx.mode === "tui") {
+        const item = await pick(choices([response], undefined, kind), ctx);
+        if (item) await copy(item.content, item.kind, ctx);
+        return;
+      } else ctx.ui.notify("Specify a block number outside interactive mode", "warning");
       if (selected) await copy(selected.content, `${kind} block`, ctx);
     },
   });

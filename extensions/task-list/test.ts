@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { createCodemodeExtension } from "@earendil-works/pi-coding-agent";
 import { Check } from "typebox/value";
 import taskListExtension, {
   COMPLETED_HIDE_DELAY_MS,
@@ -43,15 +44,46 @@ async function execute(h: ReturnType<typeof harness>, params: Record<string, unk
   return h.tools.get("task_list").execute("call", params, undefined, undefined, h.ctx);
 }
 
-test("task_list stays directly callable rather than being nested in codemode", () => {
+test("Codemode mutations survive a later script error and restore per branch", async () => {
   const h = harness();
-  assert.equal(h.tools.get("task_list").exposure, "model-only");
+  const task = h.tools.get("task_list");
+  assert.equal(task.exposure, "direct");
+  let codemode: any;
+  createCodemodeExtension({ models: false })({
+    registerTool(tool: any) { codemode = tool; },
+    appendEntry() {}, getSettings: () => ({}), getAllTools: () => [],
+  } as never);
+  let sequence = 0;
+  const ctx = {
+    ...h.ctx, cwd: process.cwd(), tools: [task],
+    async executeTool(name: string, args: object, options: { signal: AbortSignal }) {
+      assert.equal(name, "task_list");
+      assert.ok(Check(task.parameters, args));
+      const id = "parent/" + ++sequence;
+      const result = await task.execute(id, args, options.signal, undefined, ctx);
+      return { toolCall: { id, name, arguments: args }, result, isError: false };
+    },
+  };
+  const result = await codemode.execute("parent", { code: `
+    await tools.task_list({ action: "set", tasks: ["A", "B"], startFirst: true });
+    await tools.task_list({ action: "advance", id: 1 });
+    await tools.task_list({ action: "list" });
+    throw new Error("later failure");
+  ` }, undefined, undefined, ctx);
+  assert.match(result.content.map((block: { text?: string }) => block.text).join(""), /later failure/);
+  assert.equal(h.entries.length, 2);
+  const branch = h.entries.map(([customType, data]) => ({ type: "custom", customType, data }));
+  const restore = (n: number) => restoreTaskState(harness(branch.slice(0, n)).ctx as never).tasks.map(t => t.status);
+  assert.deepEqual(restore(1), ["in_progress", "pending"]);
+  assert.deepEqual(restore(2), ["completed", "in_progress"]);
+  await task.execute("parent/4", { action: "clear" }, undefined, undefined, ctx);
+  assert.deepEqual((h.entries.at(-1)?.[1] as any).tasks, []);
 });
 
 test("registered task_list parameters accept only known actions and statuses", () => {
   const tool = harness().tools.get("task_list");
   assert.ok(tool);
-  for (const action of ["set", "add", "update", "list", "clear"]) {
+  for (const action of ["set", "advance", "add", "update", "list", "clear"]) {
     assert.ok(Check(tool.parameters, { action }), action);
   }
   for (const status of ["pending", "in_progress", "completed"]) {
@@ -59,6 +91,36 @@ test("registered task_list parameters accept only known actions and statuses", (
   }
   assert.equal(Check(tool.parameters, { action: "remove" }), false);
   assert.equal(Check(tool.parameters, { action: "update", id: 1, status: "done" }), false);
+});
+
+test("aborted nested advance neither changes nor persists task state", async () => {
+  const h = harness();
+  const initial = await execute(h, { action: "set", tasks: ["A", "B"], startFirst: true });
+  const advance = (signal: AbortSignal) =>
+    h.tools.get("task_list").execute("parent/1", { action: "advance", id: 1 }, signal, undefined, h.ctx);
+  await assert.rejects(advance(AbortSignal.abort()), { name: "AbortError" });
+  assert.deepEqual((await execute(h, { action: "list" })).details.tasks, initial.details.tasks);
+  assert.equal(h.entries.length, 0);
+  const result = await advance(new AbortController().signal);
+  assert.equal(result.details.tasks[1].status, "in_progress");
+  assert.deepEqual(h.entries, [["simply-task-list-state", result.details]]);
+});
+
+test("advance requires the current id and starts only pending tasks", async () => {
+  const h = harness();
+  const set = { action: "set", tasks: ["A", "B", "C"], startFirst: true };
+  assert.ok(Check(h.tools.get("task_list").parameters, set));
+  const first = await execute(h, set);
+  assert.equal(first.details.tasks[0].status, "in_progress");
+  await execute(h, { action: "update", id: 2, status: "completed" });
+  await assert.rejects(execute(h, { action: "advance" }), /id is required/);
+  const result = await execute(h, { action: "advance", id: 1 });
+  assert.equal(first.details.tasks[0].status, "in_progress");
+  assert.equal(result.details.tasks[2].status, "in_progress");
+  await assert.rejects(execute(h, { action: "advance", id: 1 }), /not active/);
+  const last = await execute(h, { action: "advance", id: 3 });
+  assert.ok(last.details.completedHideAt);
+  await execute(h, { action: "clear" });
 });
 
 test("set, update, and list maintain one active task", async () => {

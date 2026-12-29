@@ -357,6 +357,7 @@ export default function review(pi: ExtensionAPI) {
   pi.registerCommand("review", {
     description: "Run a temporary read-only review of changes, a branch, commit, paths, or GitHub PR",
     handler: async (args, ctx) => {
+      if (ctx.hasUI) pi.events?.emit("session-insights:activation", "/review");
       const trimmed = args.trim();
       if (trimmed.toLowerCase() === "off") {
         if (active) stop(ctx);

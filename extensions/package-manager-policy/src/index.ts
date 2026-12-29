@@ -380,6 +380,7 @@ export default function packageManagerPolicy(pi: ExtensionAPI): void {
       return matches.length ? matches.map((value) => ({ value, label: value })) : null;
     },
     handler: async (args, ctx: ExtensionCommandContext) => {
+      if (ctx.hasUI) pi.events?.emit("session-insights:activation", "/package-manager");
       const words = args.trim().toLowerCase().split(/\s+/).filter(Boolean);
       if (words.length === 0) {
         ctx.ui.notify(await policySummary(state, ctx, await detect(ctx.cwd)), "info");

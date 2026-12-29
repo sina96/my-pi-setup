@@ -16,7 +16,7 @@ test("plan completion is kept out of nested codemode execution", () => {
   assert.equal(registered.exposure, "model-only");
 });
 
-test("grilling turns cannot be executed as captured plans", async () => {
+function planHarness() {
   const handlers = new Map<string, Function>();
   const commands = new Map<string, { handler: Function }>();
   const notices: string[] = [];
@@ -32,6 +32,19 @@ test("grilling turns cannot be executed as captured plans", async () => {
   } as never);
   const ctx = { hasUI: false, ui: { notify: (message: string) => notices.push(message) }, sessionManager: { getBranch: () => branch } };
   const command = (args: string) => commands.get("plan")!.handler(args, ctx);
+  return { handlers, command, branch, ctx, notices };
+}
+
+test("PLAN allows web_fetch but blocks writes through tool_call", async () => {
+  const { handlers, command, ctx } = planHarness();
+  await command("on");
+  const call = handlers.get("tool_call")!;
+  assert.equal(await call({ toolName: "web_fetch", input: { url: "https://example.com" } }, ctx), undefined);
+  assert.equal((await call({ toolName: "write", input: {} }, ctx)).block, true);
+});
+
+test("grilling turns cannot be executed as captured plans", async () => {
+  const { handlers, command, branch, ctx, notices } = planHarness();
   const message = (text: string, stopReason = "stop") => ({ role: "assistant", stopReason, content: [{ type: "text", text }] });
   const finish = (...messages: ReturnType<typeof message>[]) => handlers.get("agent_end")!({ messages }, ctx);
   await command("on");

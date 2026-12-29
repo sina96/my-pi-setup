@@ -8,7 +8,7 @@ import { spawnSync } from "node:child_process";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { selectModel } from "./model-selection.mjs";
+import { selectModel, supportsDynamicSearch } from "./model-selection.mjs";
 
 function parseArgs(argv) {
 	const out = {
@@ -28,6 +28,19 @@ function parseArgs(argv) {
 		const arg = argv[i];
 		if (arg === "--help" || arg === "-h") {
 			out.help = true;
+			continue;
+		}
+		if (arg === "--") {
+			positional.push(...argv.slice(i + 1));
+			break;
+		}
+		if (arg === "--mode") {
+			out.mode = argv[++i] || "";
+			continue;
+		}
+		if (arg === "--max-sources") {
+			out.maxSources = Number(argv[++i]);
+			if (!Number.isInteger(out.maxSources) || out.maxSources < 1 || out.maxSources > 20) throw new Error("Expected 1–20 sources");
 			continue;
 		}
 		if (arg === "--json") {
@@ -91,7 +104,7 @@ function parseArgs(argv) {
 
 function usage() {
 	return `Usage:
-  node search.mjs "<query>" [--purpose "<why>"] [--provider openai-codex|openai|anthropic] [--model <id>] [--json]
+  node search.mjs "<query>" [--purpose "<why>"] [--provider openai-codex|openai|anthropic] [--model <id>] [--mode auto|fast|current|deep] [--max-sources 1-20] [--json]
 
 Examples:
   node search.mjs "latest python release" --purpose "update dependency notes"
@@ -183,6 +196,25 @@ function bearerToken(headers) {
 	return /^Bearer\s+(\S+)$/i.exec(headers.get("authorization") ?? "")?.[1];
 }
 
+function sourcesFor(text, citations) {
+	const sources = new Map();
+	function add(value, title, providerCited) {
+		if (typeof value !== "string" || !URL.canParse(value)) return;
+		const url = new URL(value);
+		if (!["https:", "http:"].includes(url.protocol) || url.username || url.password) return;
+		// Deduplicate before applying maxSources. Keep fragments and functional query parameters.
+		for (const key of [...url.searchParams.keys()]) {
+			if (/^utm_/i.test(key)) url.searchParams.delete(key);
+		}
+		if (!sources.has(url.href)) sources.set(url.href, {
+			url: url.href, title: typeof title === "string" && title ? title : url.hostname, providerCited,
+		});
+	}
+	for (const c of citations) add(c?.url, c?.title, true);
+	for (const [url] of text.matchAll(/https?:\/\/[^\s<>"\]]+/g)) add(url.replace(/[.,;:!?)]+$/, ""), undefined, false);
+	return [...sources.values()];
+}
+
 async function runOpenAISearch({ provider, model, apiKey, headerLayers, query, purpose, timeoutMs, baseUrl, temperature, topP }) {
 	const codex = provider === "openai-codex";
 	const tokenAccountId = decodeJwtAccountId(apiKey);
@@ -237,6 +269,7 @@ async function runOpenAISearch({ provider, model, apiKey, headerLayers, query, p
 	let text = "";
 	let fallbackText = "";
 	let searched = false;
+	const citations = [];
 	let completed = false;
 
 	stream: for await (const value of res.body) {
@@ -259,6 +292,14 @@ async function runOpenAISearch({ provider, model, apiKey, headerLayers, query, p
 			}
 
 			if (event.type === "response.web_search_call.completed" || event.item?.type === "web_search_call" && event.item.status === "completed") searched = true;
+
+			if (event.type === "response.output_text.annotation.added") citations.push(event.annotation);
+			for (const item of event.response?.output ?? [event.item]) {
+				if (item?.type === "web_search_call" && item.status === "completed") searched = true;
+				for (const part of item?.content ?? []) {
+					if (Array.isArray(part.annotations)) citations.push(...part.annotations);
+				}
+			}
 
 			if (event.type === "response.output_text.delta" && typeof event.delta === "string") {
 				text += event.delta;
@@ -298,7 +339,7 @@ async function runOpenAISearch({ provider, model, apiKey, headerLayers, query, p
 	if (!finalText) {
 		throw new Error("Codex returned an empty response");
 	}
-	return finalText;
+	return { text: finalText, sources: sourcesFor(finalText, citations) };
 }
 
 function buildAnthropicHeaders(apiKey, authorizationToken) {
@@ -330,10 +371,10 @@ async function runAnthropicSearch({ model, provider, apiKey, headerLayers, baseU
 	const body = {
 		model,
 		max_tokens: 1800,
-		temperature: Number.isFinite(temperature) ? temperature : 0,
+		...(Number.isFinite(temperature) ? { temperature } : {}),
 		...(Number.isFinite(topP) ? { top_p: topP } : {}),
 		system: buildSystemPrompt(),
-		tools: [{ type: "web_search_20250305", name: "web_search", max_uses: 5 }],
+		tools: [{ type: supportsDynamicSearch(model) ? "web_search_20260318" : "web_search_20250305", name: "web_search", max_uses: 5 }],
 		messages: [{ role: "user", content: buildUserPrompt(query, purpose) }],
 	};
 
@@ -358,7 +399,7 @@ async function runAnthropicSearch({ model, provider, apiKey, headerLayers, baseU
 		throw new Error("Anthropic returned non-JSON response");
 	}
 
-	if (parsed.stop_reason === "pause_turn") throw new Error("Anthropic response was incomplete (pause_turn)");
+	if (["pause_turn", "max_tokens", "refusal"].includes(parsed.stop_reason)) throw new Error(`Anthropic response was incomplete (${parsed.stop_reason})`);
 	if (!(parsed.content || []).some((item) => item.type === "web_search_tool_result" && Array.isArray(item.content))) {
 		throw new Error("Anthropic returned no successful web search.");
 	}
@@ -372,10 +413,12 @@ async function runAnthropicSearch({ model, provider, apiKey, headerLayers, baseU
 		throw new Error("Anthropic returned no text content");
 	}
 
-	return text;
+	const citations = parsed.content.flatMap(item => item.type === "text" ? item.citations ?? [] : []);
+	return { text, sources: sourcesFor(text, citations) };
 }
 
 async function main() {
+	const start = Date.now();
 	const args = parseArgs(process.argv.slice(2));
 	if (args.help || !args.query) {
 		console.error(usage());
@@ -405,7 +448,7 @@ async function main() {
 	if (!resolved?.auth) throw new Error(`No usable credentials for ${model.provider}`);
 	const provider = model.provider;
 	const search = provider === "anthropic" ? runAnthropicSearch : runOpenAISearch;
-	const text = await search({
+	const { text, sources } = await search({
 		...args,
 		provider,
 		model: model.id,
@@ -423,6 +466,8 @@ async function main() {
 					query: args.query,
 					purpose: args.purpose,
 					result: text,
+					sources: sources.slice(0, args.maxSources ?? 10),
+					durationMs: Date.now() - start,
 				},
 				null,
 				2,

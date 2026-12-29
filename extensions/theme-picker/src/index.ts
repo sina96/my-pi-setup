@@ -94,6 +94,7 @@ export default function themePicker(pi: ExtensionAPI) {
       return matches.length ? matches.map((name) => ({ value: name, label: name })) : null;
     },
     handler: async (args, ctx) => {
+      if (ctx.hasUI) pi.events?.emit("session-insights:activation", "/theme");
       refresh(ctx);
       const requested = args.trim();
       if (!requested) {

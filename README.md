@@ -42,6 +42,7 @@ See the [skills guide](docs/skills-guide.md) for global skill paths and duplicat
 | Plan work or track progress | [`plan-mode`](extensions/plan-mode/README.md), [`task-list`](extensions/task-list/README.md), [`goal`](extensions/goal/README.md) |
 | Approve risky commands or enforce package-manager choices | [`permission-gate`](extensions/permission-gate/README.md), [`package-manager-policy`](extensions/package-manager-policy/README.md) |
 | Open a side conversation or delegate to another Pi session | [`pi-btw`](extensions/pi-btw/README.md), [`terminal-subagents`](extensions/terminal-subagents/README.md) — require Rex or tmux |
+| Research public sources or read a web page | [`native-web`](extensions/native-web/README.md) — `web_search` and `web_fetch` |
 | See usage or recall a past session | [`session-insights`](extensions/session-insights/README.md), [`simply-session-recall`](extensions/simply-session-recall/README.md) |
 | Copy part of a response or trim token use | [`pi-clip`](extensions/pi-clip/README.md), [`token-optimizer`](extensions/token-optimizer/README.md) |
 | Change startup, footer, theme, or working messages | [`pi-startup`](extensions/pi-startup/README.md), [`minimal-statusline`](extensions/minimal-statusline/README.md), [`theme-picker`](extensions/theme-picker/README.md), [`whimsical`](extensions/whimsical/README.md) |
@@ -50,7 +51,7 @@ See the [skills guide](docs/skills-guide.md) for global skill paths and duplicat
 
 - [`pi-fff`](docs/use-when-needed-extensions/pi-fff.md) — Indexed fuzzy file and content search.
 - [`pi-goal-list-loop-audit`](docs/use-when-needed-extensions/pi-goal-list-loop-audit.md) — Goal queues, loops, and completion audits.
-- [`rpiv-web-tools`](docs/use-when-needed-extensions/rpiv-web-tools.md) — `web_search` and `web_fetch` with a choice of providers.
+- [`rpiv-web-tools`](docs/use-when-needed-extensions/rpiv-web-tools.md) — alternative providers. Disable native-web first to avoid duplicate tool names.
 
 ## Bundled skills
 

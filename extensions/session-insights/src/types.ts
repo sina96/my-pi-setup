@@ -17,7 +17,25 @@ export interface MetricRow {
   cost: number;
 }
 
+export interface ToolRow {
+  name: string;
+  sessions: number;
+  calls: number;
+  nested: number;
+  errors: number;
+  unfinished: number;
+  recovered: number;
+  repeated: number;
+}
+
+export interface ContextCost {
+  band: string;
+  turns: number;
+  cost: number;
+}
+
 export interface SessionRecord {
+  contextCosts: ContextCost[];
   startedAt: Date;
   cwd?: string;
   userMessages: number;
@@ -25,10 +43,13 @@ export interface SessionRecord {
   toolCalls: number;
   usage: UsageTotals;
   models: Map<string, MetricRow>;
-  tools: Map<string, number>;
+  tools: Map<string, ToolRow>;
+  activations: Map<string, number>;
+  incompleteBatches: number;
 }
 
 export interface Aggregate {
+  contextCosts: ContextCost[];
   days: number;
   sessions: number;
   userMessages: number;
@@ -37,7 +58,9 @@ export interface Aggregate {
   usage: UsageTotals;
   models: MetricRow[];
   projects: MetricRow[];
-  tools: MetricRow[];
+  tools: ToolRow[];
+  activations: { name: string; calls: number; sessions: number }[];
+  incompleteBatches: number;
   dailyTokens: number[];
   dailyTurns: number[];
 }
@@ -63,4 +86,4 @@ export interface ContextInsight {
   roles: ContextMetric[];
 }
 
-export type InsightsView = "overview" | "models" | "projects" | "tools" | "context";
+export type InsightsView = "overview" | "models" | "projects" | "tools" | "context" | "friction" | "actions" | "cost";

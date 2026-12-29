@@ -266,7 +266,7 @@ export default function terminalSubagents(pi: ExtensionAPI): void {
     label: "Spawn Terminal Subagent",
     exposure: "model-only",
     description:
-      "Start an asynchronous Pi subagent in a dedicated terminal tab. Returns immediately. Results are delivered automatically; do not poll, sleep, or invent a result while waiting. At most four runs may be active.",
+      "Direct only (not codemode). Start an asynchronous Pi subagent in a dedicated terminal tab. Returns immediately. Results are delivered automatically; do not poll, sleep, or invent a result while waiting. At most four runs may be active.",
     parameters: spawnSchema,
     async execute(_id, params, _signal, _update, ctx) {
       requireEnabled();
@@ -350,7 +350,7 @@ export default function terminalSubagents(pi: ExtensionAPI): void {
     label: "Cancel Terminal Subagent",
     exposure: "model-only",
     description:
-      "Cancel a child by sending Escape to its active turn, or close its terminal pane immediately.",
+      "Direct only (not codemode). Cancel a child by sending Escape to its active turn, or close its terminal pane immediately.",
     parameters: Type.Object({
       id: Type.String({ description: "Subagent id" }),
       mode: Type.Optional(
@@ -383,7 +383,7 @@ export default function terminalSubagents(pi: ExtensionAPI): void {
     label: "Wait for Terminal Subagents",
     exposure: "model-only",
     description:
-      "Wait for specific subagents only when their results are required before proceeding. Waiting consumes their automatic delivery.",
+      "Direct only (not codemode). Wait for specific subagents only when their results are required before proceeding. Waiting consumes their automatic delivery.",
     parameters: Type.Object({
       ids: Type.Array(Type.String(), { minItems: 1, maxItems: 16 }),
     }),
@@ -569,6 +569,7 @@ export default function terminalSubagents(pi: ExtensionAPI): void {
   pi.registerCommand("subagents", {
     description: "Terminal subagents: /subagents [on|off|status|list|stop-all]",
     handler: async (args, ctx) => {
+      if (ctx.hasUI) pi.events?.emit("session-insights:activation", "/subagents");
       const action = args.trim().toLowerCase() || (enabled ? "off" : "on");
       if (action === "on") {
         const panes = await listPanes(pi, terminal).catch(() => undefined);

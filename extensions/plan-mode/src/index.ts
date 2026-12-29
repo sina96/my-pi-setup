@@ -30,6 +30,7 @@ const READ_ONLY_TOOLS = new Set([
   "ffgrep",
   "fff-multi-grep",
   "web_search",
+  "web_fetch",
   "fetch_content",
   "get_search_content",
 ]);
@@ -171,7 +172,7 @@ export default function planMode(pi: ExtensionAPI) {
   pi.registerTool({
     name: "plan_complete",
     label: "Plan Complete",
-    description: "Finish the active approved plan. Call only in EXECUTE mode after every plan step and validation are complete.",
+    description: "Finish the active approved plan directly, not via codemode. Call only in EXECUTE mode after every plan step and validation are complete.",
     exposure: "model-only",
     parameters: Type.Object({}),
     async execute(_id, _params, _signal, _update, ctx) {
@@ -242,6 +243,7 @@ export default function planMode(pi: ExtensionAPI) {
   pi.registerCommand("plan", {
     description: "Plan workflow: /plan [on|execute|off|status]",
     handler: async (args, ctx) => {
+      if (ctx.hasUI) pi.events?.emit("session-insights:activation", "/plan");
       const action = args.trim().toLowerCase();
       if (!action) {
         if (state.mode === "off") enterPlan(ctx);
@@ -274,6 +276,7 @@ export default function planMode(pi: ExtensionAPI) {
   pi.registerShortcut(SHORTCUT, {
     description: "Toggle plan mode",
     handler: async (ctx) => {
+      if (ctx.hasUI) pi.events?.emit("session-insights:activation", "plan-shortcut");
       if (state.mode === "off") enterPlan(ctx);
       else enterOff(ctx);
     },

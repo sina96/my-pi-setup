@@ -230,6 +230,7 @@ async function configureChild(
         }
         return;
       }
+      if (ctx.hasUI) pi.events?.emit("session-insights:activation", "/btw");
       const route = parseBtwCommand(args);
       if (route.kind === "help") {
         ctx.ui.notify(HELP_TEXT, "info");
@@ -495,6 +496,7 @@ export async function registerBtwExtension(
     description:
       "[question] — Open a terminal side thread, or use ask, config, merge, help",
     handler: async (args, ctx) => {
+      if (ctx.hasUI) pi.events?.emit("session-insights:activation", "/btw");
       sessionCtx = ctx;
       notifyFn = (message, type) => ctx.ui.notify(message, type);
       const route = parseBtwCommand(args);

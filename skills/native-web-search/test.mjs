@@ -6,10 +6,23 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
-import { selectModel } from "./model-selection.mjs";
+import { selectModel, supportsDynamicSearch } from "./model-selection.mjs";
 
 const codex = (id) => ({ id, provider: "openai-codex", api: "openai-codex-responses" });
 const current = { id: "claude-sonnet-5", provider: "anthropic", api: "anthropic-messages" };
+
+test("search modes respect capabilities, provider selection and model tiers", () => {
+	const luna = codex("gpt-6-luna");
+	const strong = codex("gpt-6.3-astra");
+	const models = [luna, strong, current];
+	assert.equal(selectModel(models, current, { mode: "current" }), current);
+	assert.equal(selectModel(models, current, { mode: "deep" }), strong);
+	assert.equal(selectModel(models, current, { mode: "fast" }), luna);
+	assert.equal(selectModel([{ ...luna, capabilities: { server_tools: { web_search: { supported: false } } } }, current], current), current);
+	assert.equal(supportsDynamicSearch("claude-sonnet-4-6"), true);
+	assert.equal(supportsDynamicSearch("claude-opus-5-6"), true);
+	assert.equal(supportsDynamicSearch("claude-opus-4-5"), false);
+});
 
 test("chooses newest Luna numerically, not the current model or a decision model", () => {
 	const models = [codex("gpt-6.2-luna"), current, codex("gpt-8-luna-decision"), codex("gpt-6.10-luna")];
@@ -42,11 +55,12 @@ const cli = fileURLToPath(new URL("./search.mjs", import.meta.url));
 const brief = "A fixture brief with https://example.com/source";
 const anthropicResponse = (stop_reason = "end_turn") => JSON.stringify({
 	stop_reason,
-	content: [{ type: "web_search_tool_result", content: [{ url: "https://example.com/source" }] }, { type: "text", text: brief }],
+	content: [{ type: "web_search_tool_result", content: [{ url: "https://example.com/source" }] }, { type: "text", text: brief, citations: [{ title: "Source", url: "https://example.com/source" }] }],
 });
 const stream = (...events) => [
 	{ type: "response.web_search_call.completed" },
 	{ type: "response.output_text.delta", delta: brief },
+	{ type: "response.output_text.annotation.added", annotation: { type: "url_citation", title: "Doc", url: "https://example.com/doc" } },
 	...events,
 ].map((event) => `data: ${JSON.stringify(event)}\r\n\r\n`).join("");
 
@@ -96,6 +110,7 @@ test("CLI accepts Anthropic bearer-only auth and merges header overrides and rem
 	});
 	assert.ifError(result.code);
 	assert.equal(JSON.parse(result.stdout).result, brief);
+	assert.deepEqual(JSON.parse(result.stdout).sources, [{ title: "Source", url: "https://example.com/source", providerCited: true }]);
 	assert.equal(request.headers.authorization, "Bearer fixture-token");
 	assert.equal(request.headers["anthropic-beta"], "replacement");
 	assert.equal(request.headers["x-api-key"], undefined);
@@ -124,6 +139,20 @@ test("CLI rejects an Anthropic turn that paused after searching", async (t) => {
 	assert.equal(result.stdout, "");
 });
 
+test("deduplicates tracked links while retaining citations and distinct page parameters", async (t) => {
+	const { result } = await invoke(t, {
+		provider: "openai", auth: { apiKey: "sk-fixture" },
+		body: stream(...["?utm_source=openai", "?page=2&UTM_MEDIUM=chat", "?page=2"].map(suffix => ({
+			type: "response.output_text.annotation.added",
+			annotation: { type: "url_citation", title: "Source", url: "https://example.com/source" + suffix },
+		})), { type: "response.completed", response: { status: "completed" } }),
+	});
+	assert.ifError(result.code);
+	assert.deepEqual(JSON.parse(result.stdout).sources.map(s => [s.url, s.providerCited]), [
+		["https://example.com/doc", true], ["https://example.com/source", true], ["https://example.com/source?page=2", true],
+	]);
+});
+
 test("OpenAI omits temperature for ChatGPT sign-in but preserves it for API keys", async (t) => {
 	for (const [apiKey, temperature] of [["fixture-oauth", undefined], ["sk-fixture", 0.4]]) {
 		const { result, request } = await invoke(t, {
@@ -134,6 +163,7 @@ test("OpenAI omits temperature for ChatGPT sign-in but preserves it for API keys
 		});
 		assert.ifError(result.code);
 		assert.equal(JSON.parse(result.stdout).result, brief);
+		assert.deepEqual(JSON.parse(result.stdout).sources.map(s => s.providerCited), [true, false]);
 		assert.equal(request.headers.authorization, `Bearer ${apiKey}`);
 		assert.equal(request.headers["openai-beta"], undefined);
 		assert.equal(request.body.temperature, temperature);

@@ -2,7 +2,31 @@ import { createReadStream } from "node:fs";
 import { readdir } from "node:fs/promises";
 import { basename, join } from "node:path";
 import readline from "node:readline";
-import type { Aggregate, InsightsData, MetricRow, SessionRecord, UsageTotals } from "./types.js";
+import type { Aggregate, InsightsData, MetricRow, SessionRecord, ToolRow, UsageTotals } from "./types.js";
+
+export const ACTIVATION = "session-insights:activation";
+// Don't persist arbitrary event payloads, arguments or clipboard data.
+const actions = new Set([
+  "/btw", "/builtin-header", "/clip", "/diff", "/files",
+  "/goal", "/package-manager", "/permission-gate", "/pi-startup-refresh", "/plan",
+  "/review", "/simply-file-search-health", "/statusline", "/subagents", "/tasks",
+  "/theme", "/tokens", "/usage", "/whimsy", "plan-shortcut",
+]);
+
+export function isAction(value: unknown): value is string {
+  return typeof value === "string" && actions.has(value);
+}
+
+// Inclusive upper bounds. Unreported context must not look like a short prompt.
+const bands = [
+  { label: "≤50k", max: 50_000 },
+  { label: "50–100k", max: 100_000 },
+  { label: "100–150k", max: 150_000 },
+  { label: "150–272k", max: 272_000 },
+  { label: ">272k", max: Infinity },
+  { label: "Unknown", max: 0 },
+];
+const emptyCosts = () => bands.map(({ label }) => ({ band: label, turns: 0, cost: 0 }));
 
 const emptyUsage = (): UsageTotals => ({
   input: 0,
@@ -78,6 +102,20 @@ async function sessionFiles(root: string, signal?: AbortSignal): Promise<string[
   return output;
 }
 
+function retryTarget(args: any): string {
+  const target = args?.path ?? args?.command;
+  return typeof target === "string" ? target : "";
+}
+
+function toolRow(rows: Map<string, ToolRow>, name: string): ToolRow {
+  let row = rows.get(name);
+  if (!row) {
+    row = { name, sessions: 0, calls: 0, nested: 0, errors: 0, unfinished: 0, recovered: 0, repeated: 0 };
+    rows.set(name, row);
+  }
+  return row;
+}
+
 async function parseSession(path: string, signal?: AbortSignal): Promise<SessionRecord | undefined> {
   let startedAt = sessionDateFromName(path);
   let cwd: string | undefined;
@@ -88,9 +126,38 @@ async function parseSession(path: string, signal?: AbortSignal): Promise<Session
     assistantTurns: 0,
     toolCalls: 0,
     usage: emptyUsage(),
+    contextCosts: emptyCosts(),
     models: new Map(),
     tools: new Map(),
+    activations: new Map(),
+    incompleteBatches: 0,
   };
+
+  // Match retries within one user request. Targets are transient, never returned.
+  const targets = new Map<string, string>();
+  const failures = new Map<string, number>();
+  function count(name: string, nested: boolean, status: string, target = "") {
+    record.toolCalls++;
+    const row = toolRow(record.tools, name);
+    row.sessions = 1;
+    row.calls++;
+    if (nested) row.nested++;
+    if (status === "unfinished") {
+      row.unfinished++;
+      return;
+    }
+    const key = JSON.stringify([name, nested, target]);
+    const previous = failures.get(key);
+    const retry = previous !== undefined && record.toolCalls - previous <= 6;
+    if (status === "error") {
+      row.errors++;
+      if (retry) row.repeated++;
+      failures.set(key, record.toolCalls);
+    } else if (retry && status === "ok") {
+      row.recovered++;
+      failures.delete(key);
+    }
+  }
 
   const stream = createReadStream(path, { encoding: "utf8" });
   const lines = readline.createInterface({ input: stream, crlfDelay: Infinity });
@@ -112,6 +179,10 @@ async function parseSession(path: string, signal?: AbortSignal): Promise<Session
         }
         continue;
       }
+      if (item.type === "custom" && item.customType === ACTIVATION && isAction(item.data)) {
+        record.activations.set(item.data, (record.activations.get(item.data) ?? 0) + 1);
+        continue;
+      }
       if (item.type === "model_change") {
         currentModel = modelName(item.provider, item.modelId ?? item.model) ?? currentModel;
         continue;
@@ -123,21 +194,35 @@ async function parseSession(path: string, signal?: AbortSignal): Promise<Session
       if (item.type !== "message") continue;
 
       const message = item.message ?? item;
-      if (message.role === "user") record.userMessages += 1;
+      if (message.role === "user") {
+        record.userMessages++;
+        failures.clear();
+        targets.clear();
+      }
       if (message.role === "toolResult") {
         addUsage(record.usage, message.usage);
-        record.toolCalls += 1;
         const tool = typeof message.toolName === "string" ? message.toolName : "unknown";
-        record.tools.set(tool, (record.tools.get(tool) ?? 0) + 1);
-        if (Array.isArray(message.nestedCalls)) {
-          for (const nested of message.nestedCalls) {
+        count(tool, false, message.isError ? "error" : "ok", targets.get(message.toolCallId));
+        targets.delete(message.toolCallId);
+        const batch = message.nestedCalls;
+        const calls = Array.isArray(batch) ? batch : batch?.calls;
+        if (batch?.complete === false) record.incompleteBatches++;
+        if (Array.isArray(calls)) {
+          for (const nested of calls) {
             if (typeof nested?.name !== "string") continue;
-            record.toolCalls += 1;
-            record.tools.set(nested.name, (record.tools.get(nested.name) ?? 0) + 1);
+            const status = nested.status ?? (nested.isError ? "error" : "ok");
+            count(nested.name, true, status, retryTarget(nested.arguments));
           }
         }
       }
       if (message.role !== "assistant") continue;
+      if (Array.isArray(message.content)) {
+        for (const block of message.content) {
+          if (block?.type === "toolCall" && typeof block.id === "string") {
+            targets.set(block.id, retryTarget(block.arguments));
+          }
+        }
+      }
 
       record.assistantTurns += 1;
       const usage = message.usage ?? item.usage;
@@ -148,8 +233,14 @@ async function parseSession(path: string, signal?: AbortSignal): Promise<Session
       currentModel = model;
       const row = record.models.get(model) ?? { name: model, sessions: 0, turns: 0, calls: 0, tokens: 0, cost: 0 };
       row.turns += 1;
-      row.tokens += usageParts(usage).tokens;
-      row.cost += number(usage?.cost?.total ?? usage?.cost);
+      const parts = usageParts(usage);
+      const cost = number(usage?.cost?.total ?? usage?.cost);
+      row.tokens += parts.tokens;
+      row.cost += cost;
+      const context = parts.input + parts.cacheRead + parts.cacheWrite;
+      const index = context > 0 ? bands.findIndex(band => context <= band.max) : bands.length - 1;
+      record.contextCosts[index].turns++;
+      record.contextCosts[index].cost += cost;
       record.models.set(model, row);
     }
   } finally {
@@ -201,8 +292,11 @@ export function aggregate(data: InsightsData, days: number, now = new Date()): A
   const selected = data.sessions.filter((session) => session.startedAt >= start);
   const models = new Map<string, MetricRow>();
   const projects = new Map<string, MetricRow>();
-  const tools = new Map<string, MetricRow>();
+  const tools = new Map<string, ToolRow>();
+  const activations = new Map<string, Aggregate["activations"][number]>();
+  let incompleteBatches = 0;
   const usage = emptyUsage();
+  const contextCosts = emptyCosts();
   let userMessages = 0;
   let assistantTurns = 0;
   let toolCalls = 0;
@@ -219,6 +313,10 @@ export function aggregate(data: InsightsData, days: number, now = new Date()): A
     assistantTurns += session.assistantTurns;
     toolCalls += session.toolCalls;
     addUsage(usage, session.usage);
+    session.contextCosts.forEach((band, index) => {
+      contextCosts[index].turns += band.turns;
+      contextCosts[index].cost += band.cost;
+    });
     const day = daily.get(dayKey(session.startedAt));
     if (day) {
       day.tokens += session.usage.tokens;
@@ -234,7 +332,23 @@ export function aggregate(data: InsightsData, days: number, now = new Date()): A
         cost: session.usage.cost,
       });
     }
-    for (const [tool, calls] of session.tools) addRow(tools, tool, { calls });
+    for (const [name, calls] of session.activations) {
+      const row = activations.get(name) ?? { name, calls: 0, sessions: 0 };
+      row.calls += calls;
+      row.sessions++;
+      activations.set(name, row);
+    }
+    incompleteBatches += session.incompleteBatches;
+    for (const metric of session.tools.values()) {
+      const row = toolRow(tools, metric.name);
+      row.sessions++;
+      row.calls += metric.calls;
+      row.nested += metric.nested;
+      row.errors += metric.errors;
+      row.unfinished += metric.unfinished;
+      row.repeated += metric.repeated;
+      row.recovered += metric.recovered;
+    }
   }
 
   const sort = (rows: Map<string, MetricRow>, metric: keyof MetricRow) =>
@@ -249,7 +363,10 @@ export function aggregate(data: InsightsData, days: number, now = new Date()): A
     usage,
     models: sort(models, "tokens"),
     projects: sort(projects, "tokens"),
-    tools: sort(tools, "calls"),
+    tools: [...tools.values()].sort((a, b) => b.calls - a.calls),
+    incompleteBatches,
+    contextCosts,
+    activations: [...activations.values()].sort((a, b) => b.calls - a.calls),
     dailyTokens: [...daily.values()].map((value) => value.tokens),
     dailyTurns: [...daily.values()].map((value) => value.turns),
   };
